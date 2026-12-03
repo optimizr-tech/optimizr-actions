@@ -38,12 +38,21 @@ class OrgAuditContractTests(unittest.TestCase):
         self.assertIn("test -s public-report/report.json", report_validation)
         self.assertIn("test -s public-report/report.md", report_validation)
         self.assertIn("id: upload_public_report", upload)
-        self.assertIn("if: always()", upload)
+        self.assertIn(
+            "if: always() && hashFiles('public-report/report.json') != '' "
+            "&& hashFiles('public-report/report.md') != ''",
+            upload,
+        )
+        self.assertNotIn("if: always()\n", upload)
         self.assertIn("if-no-files-found: error", upload)
         self.assertIn("public-report/report.json", upload)
         self.assertIn("public-report/report.md", upload)
         self.assertIn("actions/upload-artifact@", upload)
-        self.assertIn("if: always()", artifact_validation)
+        self.assertIn(
+            "if: always() && steps.upload_public_report.outcome == 'success'",
+            artifact_validation,
+        )
+        self.assertNotIn("if: always()\n", artifact_validation)
         self.assertIn(
             "ARTIFACT_ID: ${{ steps.upload_public_report.outputs.artifact-id }}",
             artifact_validation,
