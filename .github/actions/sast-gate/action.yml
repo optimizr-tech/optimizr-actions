@@ -55,11 +55,13 @@ runs:
       run: |
         set -euo pipefail
         export HOME="${HOME:-$(cd ~ 2>/dev/null && pwd || echo /home/${USER:-runner})}"
-        # --force: the persistent self-hosted runner reuses HOME, so the tool
-        # may already exist; without --force uv exits 2 (Executables already exist).
+        export UV_TOOL_DIR="$RUNNER_TEMP/uv-tools"
+        export UV_TOOL_BIN_DIR="$RUNNER_TEMP/uv-bin"
+        # Isolate uv tool dirs under RUNNER_TEMP so concurrent jobs sharing
+        # HOME do not collide with --force (ETXTBSY on the executable).
         uv tool install --force 'semgrep==1.170.0'
-        export PATH="$HOME/.local/bin:$PATH"
-        test "$(semgrep --version | head -n 1)" = "1.170.0"
+        export PATH="$UV_TOOL_BIN_DIR:$PATH"
+        test "$("$UV_TOOL_BIN_DIR/semgrep" --version | head -n 1)" = "1.170.0"
     - name: Run controlled local SAST profile
       shell: bash
       env:
@@ -70,7 +72,8 @@ runs:
       run: |
         set -euo pipefail
         export HOME="${HOME:-$(cd ~ 2>/dev/null && pwd || echo /home/${USER:-runner})}"
-        export PATH="$HOME/.local/bin:$PATH"
+        export UV_TOOL_BIN_DIR="$RUNNER_TEMP/uv-bin"
+        export PATH="$UV_TOOL_BIN_DIR:$PATH"
         action_root="$(cd "$GITHUB_ACTION_PATH/../../.." && pwd)"
         baseline=""
         if [ -n "$BASELINE_FILE" ]; then
@@ -89,7 +92,7 @@ runs:
           --profile "$PROFILE" \
           --baseline "$baseline" \
           --evidence-dir "$EVIDENCE_DIR" \
-          --semgrep semgrep \
+          --semgrep "$UV_TOOL_BIN_DIR/semgrep" \
           --semgrep-version 1.170.0 \
           --repository "$GITHUB_REPOSITORY" \
           --head-sha "$GITHUB_SHA"

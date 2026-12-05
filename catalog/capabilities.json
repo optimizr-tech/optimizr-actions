@@ -55,7 +55,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "818a8938fcbee300144b963a0bd9d5b8df2e76c8dc15c6cb6cad01758925e61f",
+      "source_sha256": "1171748960f6b9a0f5df0bf9eed5e661b6148db4eaa1408b5a79180738ea1d43",
       "trust_boundary": "trusted-pr"
     },
     {
@@ -583,7 +583,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "75961038083a15ae144bc348575999c3d0fb302f9bdb7a27e50c0a68fdba9cc1",
+      "source_sha256": "71950bf61ae29fd077e1ac50b1134126e9db01b639044367e163ef825dfeb229",
       "trust_boundary": "trusted-pr"
     },
     {
