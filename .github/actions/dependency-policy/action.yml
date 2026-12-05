@@ -275,9 +275,12 @@ runs:
               fi
               ;;
             python-poetry)
-              # --force: persistent self-hosted runner reuses HOME (see sast-gate).
+              # Isolate uv tool dirs under RUNNER_TEMP so concurrent jobs sharing
+              # HOME do not collide with --force (ETXTBSY on the executable).
+              export UV_TOOL_DIR="$RUNNER_TEMP/uv-tools"
+              export UV_TOOL_BIN_DIR="$RUNNER_TEMP/uv-bin"
               uv tool install --force 'poetry==2.1.4'
-              export PATH="$HOME/.local/bin:$PATH"
+              export PATH="$UV_TOOL_BIN_DIR:$PATH"
               poetry check --lock
               ;;
             node-pnpm)
