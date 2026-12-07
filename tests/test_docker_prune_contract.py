@@ -84,6 +84,45 @@ class DockerPruneContractTests(unittest.TestCase):
                 self.assertNotIn("sudo find ", workspace_step)
                 self.assertNotIn("rm -rf", workspace_step)
 
+    def test_vps_deploys_hold_shared_host_cleanup_lock(self) -> None:
+        default_lock = "/var/lib/optimizr/runner-cleanup/cleanup.lock"
+        for workflow in WORKFLOWS:
+            content = workflow.read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow.name):
+                self.assertIn("      host_cleanup_lock_path:", content)
+                self.assertIn(f"default: {default_lock}", content)
+                self.assertIn("      - name: Acquire host cleanup lock", content)
+                self.assertIn("      - name: Release host cleanup lock", content)
+
+                acquire_idx = content.index("      - name: Acquire host cleanup lock")
+                pull_idx = content.index("      - name: Prepare immutable registry images")
+                runtime_pull_idx = content.index("      - name: Pull declared runtime images")
+                gate_idx = content.index("      - name: Security gate (images, initial)")
+                release_idx = content.index("      - name: Release host cleanup lock")
+
+                self.assertLess(acquire_idx, pull_idx)
+                self.assertLess(acquire_idx, runtime_pull_idx)
+                self.assertLess(acquire_idx, gate_idx)
+                self.assertLess(gate_idx, release_idx)
+
+                acquire_step = content.split(
+                    "      - name: Acquire host cleanup lock", 1
+                )[1].split("      - name: Prepare immutable registry images", 1)[0]
+                self.assertIn("flock -s -w", acquire_step)
+                self.assertIn('LOCK_WAIT_SECONDS: "600"', acquire_step)
+                self.assertIn("flock -s -n", acquire_step)
+                self.assertIn("flock -x -n", acquire_step)
+                self.assertIn("$RUNNER_TEMP/optimizr-host-cleanup-lock.pid", acquire_step)
+                self.assertIn("[ ! -d \"$lock_dir\" ] || [ ! -w \"$lock_dir\" ]", acquire_step)
+                self.assertIn("::warning::", acquire_step)
+                self.assertIn("exit 0", acquire_step)
+
+                release_step = content.split(
+                    "      - name: Release host cleanup lock", 1
+                )[1]
+                self.assertIn("if: always()", release_step)
+                self.assertIn("$RUNNER_TEMP/optimizr-host-cleanup-lock.pid", release_step)
+
 
 if __name__ == "__main__":
     unittest.main()

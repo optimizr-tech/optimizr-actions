@@ -2433,6 +2433,7 @@
         "ensure_networks": "",
         "ensure_volumes": "",
         "health_timeout": "",
+        "host_cleanup_lock_path": "",
         "image_age_threshold": "",
         "post_deploy_commands": "",
         "pre_deploy_commands": "",
@@ -2474,7 +2475,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "7bb45bab3787fea2aa2415bd261cb8f8f358852dc2d7590ce18226ac9d273098",
+      "source_sha256": "5d3a079f98dea739f25d2acba94101974a87f0dd462cc0e03c172317ea4c2d02",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2504,6 +2505,7 @@
         "ensure_volumes": "",
         "health_timeout": "",
         "homologation_environment": "",
+        "host_cleanup_lock_path": "",
         "image_age_threshold": "",
         "pre_deploy_validation": "",
         "prebuilt_compose_file": "",
@@ -2542,7 +2544,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "550c64b6a3fb33e2729cb343fa20eb86c7626c2a4a41c45c594f1bb29f2e840a",
+      "source_sha256": "142a05fee474115eec1f47a511824e47f3dd2a5a2e14b7d6b109568751254009",
       "trust_boundary": "trusted-push"
     },
     {

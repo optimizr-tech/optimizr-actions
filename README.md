@@ -45,6 +45,19 @@ attempt, including when Docker pruning is enabled. Backup rotation, persistent
 volume cleanup, and runner installation/version retention remain operational
 responsibilities of `optimizr-infra-ops`.
 
+To prevent scheduled host Docker cleanup (`ops-daily-cleanup` /
+`runner-docker-cleanup`) from untagging or pruning images pulled or built mid-deploy,
+both VPS deploy reusables also hold a shared `flock -s` lock on the optional
+`host_cleanup_lock_path` input (default `/var/lib/optimizr/runner-cleanup/cleanup.lock`)
+from before image pull/build until an `if: always()` release step at the end of
+the job. Parallel deploys share the lock without blocking each other, while
+exclusive host cleanup (`flock -n`) skips while any deploy holds it. If `flock`
+is unavailable, `host_cleanup_lock_path` is empty, the lock directory does not
+exist or is not writable, or the bounded 600s wait expires, the step emits a
+`::warning::` and continues without failing the deploy. Rollback: pass
+`host_cleanup_lock_path: ""` from a caller or revert the lock acquire/release
+steps in `_vps-self-hosted-deploy.yml` and `_vps-monorepo-deploy.yml`.
+
 The VPS deploy reusables also keep secret-free deploy snapshots bounded under
 `/opt/optimizr/backups/<service>/deploys`. The default policy skips snapshot
 creation when a dry run shows no deployable change, then retains the newest
