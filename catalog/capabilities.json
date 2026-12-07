@@ -2475,7 +2475,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "5d3a079f98dea739f25d2acba94101974a87f0dd462cc0e03c172317ea4c2d02",
+      "source_sha256": "86fddae60005e5d58ba1e4113884e7d78c1e3a15b59f01127e3e34c6544fa043",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2544,7 +2544,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "142a05fee474115eec1f47a511824e47f3dd2a5a2e14b7d6b109568751254009",
+      "source_sha256": "e89788b6b75c402a6e817120a8b8337f1d7c4620e5a1013818d0b51a18242a3f",
       "trust_boundary": "trusted-push"
     },
     {

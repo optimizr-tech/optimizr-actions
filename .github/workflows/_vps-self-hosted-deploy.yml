@@ -466,6 +466,7 @@ jobs:
             launcher=(setsid)
           fi
 
+          # shellcheck disable=SC2016 # $1/$2 are expanded by the inner bash -c, by design
           "${launcher[@]}" flock -s -w "$LOCK_WAIT_SECONDS" "$lock_path" bash -c '
             printf "acquired\n" > "$1"
             exec sleep "$2"
