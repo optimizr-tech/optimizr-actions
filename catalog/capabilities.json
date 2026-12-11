@@ -812,7 +812,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "a6c19c741c1be7b23902913ef823e81f0523c7ce490f215bd6e0950bd9544544",
+      "source_sha256": "ff237bb5d5c6b1de5810200a17af570e886a7402a53f80008ac295ce85518aa0",
       "trust_boundary": "trusted-pr"
     },
     {

@@ -7,6 +7,13 @@ class StaticLintContractTests(unittest.TestCase):
     def test_action_pins_archives_and_checksums(self):
         text=(ROOT/".github/actions/static-lint/action.yml").read_text()
         self.assertIn("0.11.0",text); self.assertIn("1.7.12",text); self.assertIn("sha256sum -c",text); self.assertIn("static_lint/runner.py",text); self.assertNotIn("continue-on-error",text)
+    def test_action_resets_stale_tool_dirs_before_venv_create(self):
+        # Persistent runners may keep RUNNER_TEMP; a leftover venv made
+        # `uv venv` fail with "A directory already exists" (payment run 48648201425).
+        text=(ROOT/".github/actions/static-lint/action.yml").read_text()
+        reset='rm -rf "$bin_dir" "$work_dir" "$venv_dir"'
+        self.assertIn(reset,text)
+        self.assertLess(text.index(reset),text.index('uv venv "$venv_dir"'))
     def test_workflow_is_portable_and_read_only(self):
         text=(ROOT/".github/workflows/_static-lint.yml").read_text()
         self.assertIn("fromJSON(inputs.runner_json)",text); self.assertIn("contents: read",text); self.assertNotIn("secrets: inherit",text); self.assertIn("if: always()",text)
