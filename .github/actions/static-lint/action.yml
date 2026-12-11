@@ -74,7 +74,9 @@ runs:
         bin_dir="${RUNNER_TEMP:-/tmp}/optimizr-static-lint/bin"
         work_dir="${RUNNER_TEMP:-/tmp}/optimizr-static-lint/downloads"
         venv_dir="${RUNNER_TEMP:-/tmp}/optimizr-static-lint/venv"
-        rm -rf "$bin_dir" "$work_dir"
+        # Persistent self-hosted runners can keep RUNNER_TEMP between jobs; drop
+        # every tool dir (venv included) so `uv venv` never hits a stale one.
+        rm -rf "$bin_dir" "$work_dir" "$venv_dir"
         mkdir -p "$bin_dir" "$work_dir"
         curl --fail --location --silent --show-error "$shellcheck_url" -o "$work_dir/shellcheck.tar.xz"
         echo "$shellcheck_sha  $work_dir/shellcheck.tar.xz" | sha256sum -c -
