@@ -101,7 +101,8 @@ def load_schema(path: Path) -> dict[str, Any]:
         data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         raise EnvFileError("schema is not valid UTF-8 JSON") from exc
-    return normalize_schema(data)
+    normalize_schema(data)
+    return data
 
 
 def _compose_quote(value: str) -> str:

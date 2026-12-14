@@ -5,14 +5,49 @@ import stat
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from env_writer.runner import EnvFileError, load_schema, render_env, write_env_file
+from env_writer.runner import EnvFileError, load_schema, main, render_env, write_env_file
 
 
 class EnvWriterTests(unittest.TestCase):
+    def test_main_writes_environment_file_and_evidence_from_schema(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace = Path(tmp)
+            schema_path = workspace / "schema.json"
+            schema_path.write_text(json.dumps({
+                "version": 1,
+                "entries": [
+                    {"key": "DATABASE_URL", "env": "DATABASE_SOURCE", "required": True, "secret": True},
+                    {"key": "APP_MODE", "literal": "production", "secret": False},
+                ],
+            }), encoding="utf-8")
+            allowed_root = workspace / "service"
+            allowed_root.mkdir()
+            destination = allowed_root / ".env"
+            evidence_path = workspace / "artifacts" / "evidence.json"
+            with mock.patch.dict(os.environ, {"DATABASE_SOURCE": "postgres://example"}):
+                result = main([
+                    "--schema-path", "schema.json",
+                    "--destination", str(destination),
+                    "--allowed-root", str(allowed_root),
+                    "--mode", "0600",
+                    "--evidence-path", "artifacts/evidence.json",
+                    "--workspace", str(workspace),
+                ])
+
+            self.assertEqual(result, 0)
+            self.assertEqual(destination.read_text(encoding="utf-8"),
+                             'DATABASE_URL="postgres://example"\nAPP_MODE="production"\n')
+            self.assertEqual(stat.S_IMODE(destination.stat().st_mode), 0o600)
+            payload = json.loads(evidence_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["result"], "passed")
+            self.assertEqual(payload["entry_count"], 2)
+            self.assertEqual([entry["source_kind"] for entry in payload["entries"]], ["env", "literal"])
+
     def test_schema_rejects_duplicate_keys_secret_literals_and_invalid_names(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "schema.json"
