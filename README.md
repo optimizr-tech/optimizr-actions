@@ -2,6 +2,8 @@
 
 Reusable GitHub Actions workflows and composite actions for Optimizr projects.
 
+Use the [service supervision prompt](docs/SERVICE_SUPERVISION_PROMPT.md) when starting a service session.
+
 ## Public boundary
 
 This repository contains only generic automation. It must never contain credentials, private keys, host addresses, customer data, production configuration, or private-repository dependencies. Consumer repositories own their secrets, service lifecycle, and product-specific checks.
