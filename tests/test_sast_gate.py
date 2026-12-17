@@ -57,5 +57,74 @@ class SastGateTests(unittest.TestCase):
         self.assertNotIn("fixes", sarif_text)
 
 
+
+class SastExecutionIntegrityTests(unittest.TestCase):
+    def test_critical_findings_cannot_be_suppressed_by_a_baseline(self):
+        finding = {"check_id": "rule", "path": "app.py",
+                   "extra": {"severity": "CRITICAL", "fingerprint": "abc"}}
+        result = filter_findings(
+            [finding], {("rule", "app.py", "abc")},
+            blocking_severities={"ERROR", "HIGH", "CRITICAL"},
+        )
+        self.assertEqual(len(result["blocking"]), 1)
+        self.assertEqual(result["suppressed"], [])
+
+    def run_scan(self, json_payload, sarif_payload, output):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        from sast_gate.runner import run_semgrep
+
+        def fake_scan(args, **kwargs):
+            destination = Path(args[args.index("--output") + 1])
+            payload = sarif_payload if "--sarif" in args else json_payload
+            destination.write_text(json.dumps(payload), encoding="utf-8")
+            return SimpleNamespace(returncode=0)
+
+        with patch("sast_gate.runner.subprocess.run", side_effect=fake_scan):
+            return run_semgrep(
+                root=ROOT, rules_dir=ROOT / "rules/sast", profile="python",
+                baseline_path=None, evidence_dir=output, semgrep="semgrep",
+                semgrep_version="1.170.0", repository="example/service",
+                head_sha="a" * 40,
+            )
+
+    def test_scan_errors_and_missing_results_fail_closed(self):
+        from sast_gate.runner import SastError
+
+        for report in ({"results": [], "errors": [{"message": "private"}]}, {}):
+            with self.subTest(report=report), tempfile.TemporaryDirectory() as tmp:
+                output = Path(tmp) / "evidence"
+                with self.assertRaises(SastError):
+                    self.run_scan(report, {"runs": []}, output)
+                self.assertFalse((output / "semgrep.json").exists())
+
+    def test_published_reports_do_not_contain_source_or_scanner_messages(self):
+        report = {
+            "results": [{
+                "check_id": "rule", "path": "app.py",
+                "start": {"line": 3, "col": 1}, "end": {"line": 3, "col": 8},
+                "extra": {"severity": "ERROR", "fingerprint": "private-value",
+                          "message": "private-value", "lines": "private-value",
+                          "metadata": {"category": "security", "other": "private-value"}},
+            }],
+            "errors": [],
+        }
+        sarif = {"runs": [{"results": [{"message": {"text": "private-value"}}]}]}
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "evidence"
+            self.assertEqual(self.run_scan(report, sarif, output), 1)
+            for path in output.iterdir():
+                self.assertNotIn("private-value", path.read_text(encoding="utf-8"))
+            self.assertIn("rule", (output / "evidence.json").read_text(encoding="utf-8"))
+
+    def test_outside_repository_paths_are_rejected(self):
+        from sast_gate.runner import SastError
+
+        report = {"results": [{"check_id": "rule", "path": "../private.py",
+                               "extra": {"severity": "ERROR"}}], "errors": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(SastError):
+                self.run_scan(report, {"runs": []}, Path(tmp) / "evidence")
+
 if __name__ == "__main__":
     unittest.main()
