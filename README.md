@@ -75,6 +75,9 @@ warning rather than prompting for a password or changing the deployment result.
 
 The staged migration and current drift inventory are documented in [`docs/ACTIONS_CONSOLIDATION.md`](docs/ACTIONS_CONSOLIDATION.md). Existing compatibility paths in `optimizr-infra-ops` remain until all consumers have migrated and rollback has been validated.
 
+For service-specific Codex Cloud setup and owner review, see
+the [Cloud environment checklist](docs/CODEX_CLOUD_ENVIRONMENTS.md).
+
 ## Capability catalog
 
 The machine-readable public capability inventory is stored in
