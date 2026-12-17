@@ -51,3 +51,8 @@ Rule tuning belongs in this repository and follows the reviewed `@v1` release
 process. Roll back by pinning the preceding Actions commit while retaining
 an equivalent source-level scan. Do not replace the gate with a global
 warning-only mode.
+
+The JSON and SARIF artifacts contain a reduced set of fields. Consumers that
+parse raw Semgrep output should migrate to `evidence.json` or the documented
+sanitized fields. Review those consumers and existing baseline fingerprints
+before publishing this change under `v1`.
