@@ -98,6 +98,28 @@ class SastExecutionIntegrityTests(unittest.TestCase):
                     self.run_scan(report, {"runs": []}, output)
                 self.assertFalse((output / "semgrep.json").exists())
 
+    def test_partial_scan_writes_only_sanitized_failure(self):
+        path = "tests/test_sast_gate.py"
+        errors = [
+            {"type": ["PartialParsing", [{"path": "private"}]],
+             "path": str(ROOT / path), "message": "private snippet"},
+            {"type": "PartialParsing", "path": path},
+            {"type": "private", "path": "../private.py"},
+            {"type": {}, "path": "/tmp/private.py"},
+            {"type": "SyntaxError", "path": "private\n.py"},
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            output = Path(tmp) / "evidence"
+            with self.assertRaisesRegex(SastError, "incomplete"):
+                self.run_scan({"results": [{"lines": "private"}], "errors": errors}, {}, output)
+            failure = output / "scan-failure.json"
+            self.assertEqual(list(output.iterdir()), [failure])
+            self.assertEqual(json.loads(failure.read_text()), {
+                "status": "incomplete", "error_count": 5,
+                "types": {"PartialParsing": 2, "SyntaxError": 1, "Other": 2},
+                "paths": [path],
+            })
+
     def test_published_reports_do_not_contain_source_or_scanner_messages(self):
         report = {
             "results": [{
