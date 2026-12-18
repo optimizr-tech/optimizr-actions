@@ -39,8 +39,18 @@ ERROR and HIGH findings block the gate unless explicitly baselined. CRITICAL
 findings always block. Other severities are informational. Scanner errors,
 invalid reports and paths outside the
 repository fail closed. Raw scanner output stays in a temporary directory;
-published JSON and SARIF contain only rule IDs, relative paths, positions,
+published finding reports in JSON and SARIF contain only rule IDs, relative paths, positions,
 categories, severities and fingerprints. Evidence is bound to the checked SHA.
+
+When Semgrep exits with code 0 but its JSON contains a nonempty `errors`
+array, the gate writes `scan-failure.json` instead of normal scan reports.
+The gate exits with code 2 and the bundle result remains `failed`. The
+diagnostic contains only `status` (`incomplete`), `error_count`, counts by
+allowlisted error type in `types` (unknown types become `Other`), and `paths`.
+The latter lists up to 100 distinct, sorted, validated repository-relative
+paths to existing files. Unsafe paths are omitted. Raw messages, snippets,
+source locations and findings are excluded. This additional diagnostic
+requires no permission changes or consumer migration.
 
 A legacy finding may be baselined by exact rule ID, path and fingerprint with
 an owner, statement and ISO expiry. Expired or malformed baselines fail

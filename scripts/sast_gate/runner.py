@@ -202,6 +202,38 @@ def _sha256(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def _write_scan_failure(errors: list[Any], root: Path, evidence_dir: Path) -> None:
+    counts: dict[str, int] = {}
+    paths: set[str] = set()
+    root = root.resolve()
+    for error in errors:
+        item = error if isinstance(error, dict) else {}
+        kind = item.get("type")
+        # Semgrep encodes PartialParsing as [tag, raw source locations].
+        if isinstance(kind, list) and kind:
+            kind = kind[0]
+        if kind not in ("PartialParsing", "SyntaxError", "ParseError", "Timeout", "OutOfMemory"):
+            kind = "Other"
+        counts[kind] = counts.get(kind, 0) + 1
+        path = item.get("path")
+        if not isinstance(path, str) or ".." in Path(path).parts:
+            continue
+        try:
+            candidate = root / path
+            relative = candidate.relative_to(root).as_posix()
+            if (re.fullmatch(r"[A-Za-z0-9_@./-]{1,240}", relative)
+                    and candidate.resolve(strict=True) == candidate and candidate.is_file()):
+                paths.add(relative)
+        except (OSError, RuntimeError, ValueError):
+            continue
+    payload = {"status": "incomplete", "error_count": len(errors),
+               "types": counts, "paths": sorted(paths)[:100]}
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+    with (evidence_dir / "scan-failure.json").open("x", encoding="utf-8") as output:
+        json.dump(payload, output, indent=2, sort_keys=True)
+        output.write("\n")
+
+
 def run_semgrep(
     *, root: Path, rules_dir: Path, profile: str, baseline_path: Path | None,
     evidence_dir: Path, semgrep: str, semgrep_version: str, repository: str, head_sha: str,
@@ -228,7 +260,11 @@ def run_semgrep(
         )
         if scan.returncode != 0:
             raise SastError(f"Semgrep scan failed with exit code {scan.returncode}")
-        report = sanitize_semgrep_json(_read_json(raw), root=root)
+        data = _read_json(raw)
+        errors = data.get("errors")
+        if isinstance(errors, list) and errors:
+            _write_scan_failure(errors, root, evidence_dir)
+        report = sanitize_semgrep_json(data, root=root)
     baseline = load_baseline(baseline_path)
     evidence_dir.mkdir(parents=True, exist_ok=True)
     json_report = evidence_dir / "semgrep.json"
