@@ -12,6 +12,12 @@ Optimizr-managed consumers should use the floating `v1` tag so compatible automa
 
 The self-hosted VPS deploy reusable captures status and logs from failed one-shot Compose services, including containers that have already stopped, so consumer runs retain the root-cause output instead of only Compose's exit code.
 
+Both VPS deploy reusables retry the required security-evidence artifact upload
+at most three times, with short bounded delays, then fail the deploy job if no
+attempt succeeds. Retries use the same artifact name and overwrite a partial or
+ambiguous prior attempt. This does not change security or rollout gates and
+requires no caller input migration.
+
 Validation reusables perform an explicit post-checkout integrity check for the
 expected SHA, clean worktree and caller-declared required paths. If only tracked
 files are missing, `checkout-integrity` makes one bounded attempt to disable

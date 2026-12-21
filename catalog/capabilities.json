@@ -926,6 +926,31 @@
     },
     {
       "category": "deploy",
+      "evidence": "Required artifact upload with three bounded attempts and a blocking final result",
+      "examples": [
+        "uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries"
+      ],
+      "inputs": {
+        "artifact_name": "",
+        "if_no_files_found": "",
+        "path": "",
+        "retention_days": ""
+      },
+      "kind": "action",
+      "known_limitations": "Uses overwrite for same-name retries; all failed attempts keep the caller job failed",
+      "maturity": "stable-v1",
+      "metadata_status": "classified",
+      "outputs": {},
+      "path": ".github/actions/upload-artifact-with-retries/action.yml",
+      "permissions": {},
+      "runner": [
+        "self-hosted-persistent"
+      ],
+      "source_sha256": "3bad78f742ec5d6c952a2b39a5bf0aa46b46fe4cee2ba91f7ed8bf82d9203542",
+      "trust_boundary": "trusted-push"
+    },
+    {
+      "category": "deploy",
       "evidence": "Fail-closed confirmation that required secrets and vars exist before env injection",
       "examples": [],
       "inputs": {
@@ -2482,7 +2507,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "d6354aa91527099a0dc8be298e0b38df34b68f7eb668440aca91d451adffa921",
+      "source_sha256": "f03fd8389a1e7cd0315a6bb658a40a142d80814ad035c4d42a9efffddeda4e4d",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2551,7 +2576,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "e89788b6b75c402a6e817120a8b8337f1d7c4620e5a1013818d0b51a18242a3f",
+      "source_sha256": "7e86ff3180d85527d2a8ed24c279b80c6ce172ab0066adcfeb2b27c05264639d",
       "trust_boundary": "trusted-push"
     },
     {
