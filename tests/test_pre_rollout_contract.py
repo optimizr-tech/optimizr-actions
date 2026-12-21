@@ -117,6 +117,16 @@ class PreRolloutTests(unittest.TestCase):
                                   lambda *a,**k: events.append(a) or Result())
             self.assertEqual([],events)
 
+    def test_failed_rollback_requires_operator_recovery(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            def run(args, **kwargs):
+                command=args[-1]
+                return Result(1 if command == "rollout" or command.startswith("rollback ") else 0)
+            with self.assertRaisesRegex(RuntimeError,"operator recovery required"):
+                run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+
 
 if __name__ == "__main__":
     unittest.main()
