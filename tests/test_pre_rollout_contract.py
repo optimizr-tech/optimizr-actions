@@ -55,6 +55,22 @@ class PreRolloutTests(unittest.TestCase):
                                         "guard", "migrate", run)
             self.assertEqual(["guard"], events)
 
+    def test_empty_health_check_list_is_rejected_before_mutations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+            with self.assertRaisesRegex(ValueError, "at least one non-empty health check"):
+                run_safe_sequence(
+                    self.manifest(Path(tmp)),
+                    ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"',
+                    'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout",
+                    [],
+                    "rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                    lambda *args, **kwargs: events.append(args) or Result(),
+                )
+            self.assertEqual([], events)
+
     def test_full_success_sequence(self):
         with tempfile.TemporaryDirectory() as tmp:
             events = []
@@ -105,6 +121,58 @@ class PreRolloutTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,"rollback completed"):
                 run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
                                   'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+            self.assertTrue(events[-1].startswith("rollback "))
+
+    def test_volume_probe_failure_rolls_back_inside_transaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+
+            def run(args, **kwargs):
+                command = args[-1]
+                events.append(command)
+                return Result(1 if command == "volume probe" else 0)
+
+            with self.assertRaisesRegex(RuntimeError, "rollback completed"):
+                run_safe_sequence(
+                    self.manifest(Path(tmp)),
+                    ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"',
+                    'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout",
+                    ["caller health", "volume probe", "primary health", "final container check"],
+                    "rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                    run,
+                )
+
+            self.assertEqual("volume probe", events[-2])
+            self.assertTrue(events[-1].startswith("rollback "))
+            self.assertNotIn("primary health", events)
+
+    def test_final_container_check_failure_rolls_back_inside_transaction(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+
+            def run(args, **kwargs):
+                command = args[-1]
+                events.append(command)
+                return Result(1 if command == "final container check" else 0)
+
+            with self.assertRaisesRegex(RuntimeError, "rollback completed"):
+                run_safe_sequence(
+                    self.manifest(Path(tmp)),
+                    ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"',
+                    'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout",
+                    ["caller health", "volume probe", "primary health", "post-deploy", "final container check"],
+                    "rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                    run,
+                )
+
+            self.assertEqual(
+                ["caller health", "volume probe", "primary health", "post-deploy", "final container check"],
+                events[3:8],
+            )
             self.assertTrue(events[-1].startswith("rollback "))
 
     def test_unsafe_last_good_guard_blocks_all_mutations(self):

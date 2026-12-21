@@ -78,6 +78,25 @@ class DeployManifestReusableContractTests(unittest.TestCase):
             workflow.index("name: Roll out services"),
         )
 
+    def test_safe_transaction_contains_post_rollout_checks_and_recovery(self) -> None:
+        workflow = self.monorepo
+        transaction = workflow.split("- name: Guard, migrate, rollout, verify health and recover", 1)[1]
+        transaction = transaction.split("- name: Roll out services", 1)[0]
+        self.assertIn("VOLUME_MANIFEST:", transaction)
+        self.assertIn('checks.append(\'cd "$DEPLOY_PATH" && python3 "$VOLUME_HELPER_SCRIPT" probe\')', transaction)
+        self.assertIn("POST_DEPLOY_COMMANDS:", transaction)
+        self.assertIn("checks.append(os.environ[\"POST_DEPLOY_COMMANDS\"])", transaction)
+        self.assertIn('docker_cmd inspect -f \'{{.State.Running}}\' "$CONTAINER_NAME"', transaction)
+
+        probe = workflow.split("- name: Probe configured volume writes", 1)[1].split("- name: Wait for healthcheck", 1)[0]
+        health_gate = workflow.split("- name: Wait for healthcheck", 1)[1].split("- name: Post-deploy commands", 1)[0]
+        post_deploy = workflow.split("- name: Post-deploy commands", 1)[1].split("- name: Verify deployment", 1)[0]
+        verification = workflow.split("- name: Verify deployment", 1)[1].split("- name: Upload security evidence", 1)[0]
+        self.assertIn("!inputs.safe_pre_rollout_enabled", probe)
+        self.assertIn("!inputs.safe_pre_rollout_enabled", health_gate)
+        self.assertIn("!inputs.safe_pre_rollout_enabled", post_deploy)
+        self.assertIn("!inputs.safe_pre_rollout_enabled", verification)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2482,7 +2482,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "f2250ec89e19b0d9114763d14cdc839dde9bb3be4eef17b00f5b69f6cb8a5e9b",
+      "source_sha256": "d6354aa91527099a0dc8be298e0b38df34b68f7eb668440aca91d451adffa921",
       "trust_boundary": "trusted-push"
     },
     {

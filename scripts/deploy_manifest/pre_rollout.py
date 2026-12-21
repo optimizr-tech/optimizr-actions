@@ -50,11 +50,14 @@ def run_guard_and_migration(
 
 
 def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migration: str,
-                      rollout: str, health: str, rollback: str,
+                      rollout: str, health: str | Sequence[str], rollback: str,
                       run: Callable = subprocess.run) -> str:
-    """Run guarded migration, bounded transient rollout, health, and last-good recovery."""
+    """Run guarded migration, bounded rollout, all health checks, and recovery."""
     payload = validate_last_successful(manifest, services)
-    if not all(x.strip() for x in (guard, migration, rollout, health, rollback)):
+    health_checks = [health] if isinstance(health, str) else list(health)
+    if not health_checks or not all(isinstance(check, str) and check.strip() for check in health_checks):
+        raise ValueError("safe rollout requires at least one non-empty health check")
+    if not all(x.strip() for x in (guard, migration, rollout, rollback)):
         raise ValueError("safe rollout requires guard, migration, rollout, health and rollback commands")
     if "LAST_GOOD_SERVICE_IMAGES_JSON" not in rollback:
         raise ValueError("rollback command must consume LAST_GOOD_SERVICE_IMAGES_JSON")
@@ -82,7 +85,7 @@ def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migra
             break
     failure = result.returncode != 0
     if not failure:
-        failure = execute(health).returncode != 0
+        failure = any(execute(check).returncode != 0 for check in health_checks)
     if not failure:
         return "passed"
     recovered = execute(rollback).returncode == 0
@@ -94,10 +97,18 @@ def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migra
 def main() -> int:
     import sys
     if len(sys.argv) != 8:
-        print("usage: pre_rollout.py LAST_SUCCESSFUL SERVICES GUARD MIGRATION ROLLOUT HEALTH ROLLBACK", file=sys.stderr)
+        print("usage: pre_rollout.py LAST_SUCCESSFUL SERVICES GUARD MIGRATION ROLLOUT HEALTH_OR_JSON_ARRAY ROLLBACK", file=sys.stderr)
         return 2
     try:
-        run_safe_sequence(Path(sys.argv[1]), sys.argv[2].split(), *sys.argv[3:])
+        try:
+            health = json.loads(sys.argv[6])
+        except json.JSONDecodeError:
+            health = sys.argv[6]
+        if isinstance(health, list) and not all(isinstance(check, str) for check in health):
+            raise ValueError("health-check JSON must be an array of command strings")
+        if not isinstance(health, (str, list)):
+            raise ValueError("health-check JSON must be an array of command strings")
+        run_safe_sequence(Path(sys.argv[1]), sys.argv[2].split(), *sys.argv[3:6], health, sys.argv[7])
     except (RuntimeError, ValueError) as exc:
         print(f"safe pre-rollout blocked: {exc}", file=sys.stderr)
         return 1
