@@ -16,6 +16,7 @@ _SCHEMA_VERSION = "1.0"
 _MAX_SCALAR_LENGTH = 512
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
 _SAFE_SEGMENT_RE = re.compile(r"[^0-9A-Za-z._-]")
 _SECRET_VALUE_PATTERNS = (
     re.compile(
@@ -51,6 +52,7 @@ class ManifestConfig:
     services: Sequence[str]
     images: Sequence[dict[str, str]]
     healthchecks: Sequence[dict[str, str]]
+    service_images: dict[str, str] | None = None
     migration_result: str = "not-reported"
     optional_build_result: str = "not-reported"
     rollback_of: str | None = None
@@ -197,6 +199,12 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
 
     services = _validate_services(config.services)
     images = _validate_images(config.images)
+    service_images = config.service_images or {}
+    for service, digest in service_images.items():
+        if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
+            raise ValueError("service_images contains an invalid service")
+        if not isinstance(digest, str) or not _REPO_DIGEST_RE.fullmatch(digest):
+            raise ValueError("service_images requires pullable repository digests")
     healthchecks = _validate_healthchecks(config.healthchecks)
 
     now = config.now or dt.datetime.now(dt.timezone.utc)
@@ -220,6 +228,7 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
         "runner_name": runner_name,
         "services": services,
         "images": images,
+        "service_images": service_images,
         "healthchecks": healthchecks,
         "migration_result": config.migration_result,
         "optional_build_result": config.optional_build_result,
