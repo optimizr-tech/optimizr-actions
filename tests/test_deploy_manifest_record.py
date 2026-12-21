@@ -8,7 +8,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.deploy_manifest.record import CollectionError, collect_state
+from scripts.deploy_manifest.record import CollectionError, collect_service_images, collect_state
 from scripts.deploy_manifest.write import ManifestConfig, write_manifest
 
 
@@ -20,6 +20,64 @@ class Result:
 
 
 class DeployManifestRecordTests(unittest.TestCase):
+    def test_collects_service_to_running_image_digest_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            digest = "ghcr.io/example/api@sha256:" + "a" * 64
+            image_id = "sha256:" + "d" * 64
+            calls = []
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                calls.append(list(argv))
+                if "ps" in argv:
+                    return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
+                if argv[-1] == "cid123":
+                    return Result(stdout=image_id)
+                if "image" in argv:
+                    self.assertEqual(image_id, argv[-1])
+                    return Result(stdout=json.dumps([digest]))
+                return Result()
+            self.assertEqual({"api": digest}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                docker_mode="direct", runner=runner))
+            self.assertTrue(any("image" in call and call[-1] == image_id for call in calls))
+
+    def test_service_mapping_requires_complete_digest_coverage(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            with self.assertRaises(CollectionError):
+                collect_service_images(
+                    deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                    docker_mode="direct", require_complete=True,
+                    runner=lambda *_args, **_kwargs: Result(stdout="[]"))
+
+    def test_legacy_missing_repo_digests_does_not_block_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_id = "sha256:" + "d" * 64
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
+                if argv[-1] == "cid123":
+                    return Result(stdout=image_id)
+                if "image" in argv:
+                    return Result(stdout="[]")
+                return Result()
+            self.assertEqual({}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                docker_mode="direct", runner=runner))
+
+    def test_failed_manifest_can_record_partial_service_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            self.assertEqual({}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api", "admin"],
+                docker_mode="direct", require_complete=False,
+                runner=lambda *_args, **_kwargs: Result(stdout="[]")))
+
     def test_collects_state_with_fixed_docker_argv(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             deploy_path = Path(temporary)

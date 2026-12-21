@@ -2437,13 +2437,20 @@
         "image_age_threshold": "",
         "post_deploy_commands": "",
         "pre_deploy_commands": "",
+        "pre_rollout_migration_command": "",
         "prebuilt_compose_file": "",
         "prebuilt_images_json": "",
         "registry": "",
         "registry_auth_mode": "",
         "release_manifest_json": "",
+        "rollback_compatibility_guard_command": "",
         "run_prune": "",
         "runner_label": "",
+        "safe_health_command": "",
+        "safe_pre_rollout_enabled": "",
+        "safe_pre_rollout_services": "",
+        "safe_rollback_command": "",
+        "safe_rollout_command": "",
         "security_db_max_age_hours": "",
         "security_exceptions_file": "",
         "security_ignore_unfixed": "",
@@ -2475,7 +2482,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "86fddae60005e5d58ba1e4113884e7d78c1e3a15b59f01127e3e34c6544fa043",
+      "source_sha256": "d6354aa91527099a0dc8be298e0b38df34b68f7eb668440aca91d451adffa921",
       "trust_boundary": "trusted-push"
     },
     {

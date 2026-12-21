@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path, PurePosixPath
 import re
@@ -140,6 +141,57 @@ def collect_state(
     return selected_services, images, healthchecks
 
 
+def collect_service_images(
+    *, deploy_path: Path, compose_file: str, compose_override_file: str = "",
+    services: Sequence[str], docker_mode: str, require_complete: bool = False,
+    runner: Any = _run,
+) -> dict[str, str]:
+    """Map running Compose services to immutable Docker image content IDs."""
+    root = deploy_path.resolve(strict=True)
+    prefix = _docker_prefix(docker_mode)
+    compose = [*prefix, "compose", "-f", str(_compose_path(root, compose_file))]
+    if compose_override_file:
+        compose.extend(("-f", str(_compose_path(root, compose_override_file))))
+    listing = runner([*compose, "ps", "--all", "--format", "json"], cwd=root)
+    if listing.returncode != 0:
+        raise CollectionError("unable to list Compose containers for service image mapping")
+    try:
+        rows = json.loads(listing.stdout)
+    except json.JSONDecodeError as exc:
+        raise CollectionError("Compose container listing is invalid JSON") from exc
+    if not isinstance(rows, list):
+        raise CollectionError("Compose container listing must be an array")
+    wanted = set(services)
+    found: dict[str, str] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise CollectionError("Compose container entry is invalid")
+        service, container = row.get("Service"), row.get("ID")
+        if service not in wanted or not isinstance(container, str) or not _CONTAINER_RE.fullmatch(container):
+            continue
+        inspected = runner([*prefix, "inspect", "--format", "{{.Image}}", container], cwd=root)
+        image_id = inspected.stdout.strip()
+        if inspected.returncode != 0 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+            raise CollectionError(f"service {service} has no immutable running image ID")
+        result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id], cwd=root)
+        try:
+            repo_digests = json.loads(result.stdout)
+        except json.JSONDecodeError as exc:
+            raise CollectionError(f"service {service} image digest metadata is invalid") from exc
+        if result.returncode != 0 or not isinstance(repo_digests, list):
+            continue
+        digest = next((item for item in repo_digests
+                       if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", item)), None)
+        if digest is None:
+            continue
+        if service in found and found[service] != digest:
+            raise CollectionError(f"service {service} has inconsistent running image IDs")
+        found[service] = digest
+    if require_complete and set(found) != wanted:
+        raise CollectionError("running Compose services do not cover the requested manifest set")
+    return found
+
+
 def _environment_default(name: str, fallback: str = "unknown") -> str:
     return os.environ.get(name) or fallback
 
@@ -179,6 +231,11 @@ def main(argv: list[str] | None = None) -> int:
             services=args.services,
             docker_mode=args.docker_mode,
         )
+        service_images = collect_service_images(
+            deploy_path=args.deploy_path, compose_file=args.compose_file,
+            compose_override_file=args.compose_override_file, services=services,
+            docker_mode=args.docker_mode, require_complete=False,
+        )
         result = write_manifest(
             ManifestConfig(
                 deploy_path=args.deploy_path,
@@ -194,6 +251,7 @@ def main(argv: list[str] | None = None) -> int:
                 services=services,
                 images=images,
                 healthchecks=healthchecks,
+                service_images=service_images,
                 migration_result=args.migration_result,
                 optional_build_result=args.optional_build_result,
                 retention=args.retention,
