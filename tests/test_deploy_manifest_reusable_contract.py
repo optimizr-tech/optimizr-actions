@@ -61,7 +61,18 @@ class DeployManifestReusableContractTests(unittest.TestCase):
         for workflow in (self.generic, self.monorepo):
             self.assertNotIn("actions/checkout@v", workflow)
             self.assertNotIn("actions/upload-artifact@v", workflow)
-            self.assertIn("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", workflow)
+            self.assertIn(
+                "uses: optimizr-tech/optimizr-actions/.github/actions/upload-artifact-with-retries@v1",
+                workflow,
+            )
+
+        upload_action = (
+            ROOT / ".github/actions/upload-artifact-with-retries/action.yml"
+        ).read_text(encoding="utf-8")
+        self.assertIn(
+            "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a",
+            upload_action,
+        )
 
     def test_safe_pre_rollout_is_opt_in_and_runs_after_security_before_rollout(self) -> None:
         workflow = self.monorepo
