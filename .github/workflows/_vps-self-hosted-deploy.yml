@@ -1260,14 +1260,38 @@ jobs:
           compose_cmd logs --tail=50 >&2 || true
           exit 1
 
+      - name: Validate artifact retry helper checkout path
+        id: artifact-retry-helper-path
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          helper_path="$GITHUB_WORKSPACE/.optimizr-actions-upload-helper"
+          if [ -e "$helper_path" ] || [ -L "$helper_path" ]; then
+            echo "::error::Artifact retry helper checkout path already exists" >&2
+            exit 1
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout coherent artifact retry helper
+        if: always() && steps.artifact-retry-helper-path.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-upload-helper
+          sparse-checkout: .github/actions/upload-artifact-with-retries
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Upload security evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries
         with:
-          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          artifact_name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
           path: artifacts/security-gate
-          if-no-files-found: error
-          retention-days: 30
+          if_no_files_found: error
+          retention_days: '30'
 
       - name: Cleanup runner and Docker leftovers
         if: always() && inputs.run_prune
