@@ -375,7 +375,7 @@ The evidence record contains the repository name, exact 40-character commit SHA,
 
 When deploy manifests are enabled, they also record only these remediation states: initial classification, whether rebuild was attempted, rebuild result and final classification. `security_rebuild_result` is `passed`, `failed`, `skipped`, or `no_change`; only `passed` means that changed immutable IDs passed the final security gate. Failed or unchanged remediation never replaces `last-successful.json`.
 
-Standalone and deploy workflows upload the evidence as a GitHub Actions artifact with 30-day retention. Evidence upload uses `if: always()` so failed scans retain their reports.
+Standalone and deploy workflows upload the evidence as a GitHub Actions artifact with 30-day retention. Evidence upload uses `if: always()` so failed scans retain their reports. The two VPS deploy reusables allow at most three sequential uploads under the same artifact name; retry attempts overwrite an earlier partial or unacknowledged artifact. The upload remains blocking: if all attempts fail, the workflow reports failure and later `always()` cleanup and manifest steps still run.
 
 If the action exits before its aggregate evidence is finalized (for example,
 Trivy cannot read its configuration or initialize its database), it writes a

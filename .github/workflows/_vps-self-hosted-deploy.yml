@@ -1130,13 +1130,69 @@ jobs:
           exit 1
 
       - name: Upload security evidence
+        id: upload_security_evidence_attempt_1
         if: always()
+        continue-on-error: true
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
           path: artifacts/security-gate
           if-no-files-found: error
           retention-days: 30
+
+      - name: Report security evidence upload retry (attempt 1)
+        if: always() && steps.upload_security_evidence_attempt_1.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning title=Security evidence upload retry::Attempt 1 failed; retrying with the same artifact name after a short backoff."
+          sleep 5
+
+      - name: Retry security evidence upload (attempt 2 of 3)
+        id: upload_security_evidence_attempt_2
+        if: always() && steps.upload_security_evidence_attempt_1.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          path: artifacts/security-gate
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+      - name: Report security evidence upload retry (attempt 2)
+        if: always() && steps.upload_security_evidence_attempt_2.outcome == 'failure'
+        shell: bash
+        run: |
+          echo "::warning title=Security evidence upload retry::Attempt 2 failed; making the final upload attempt after a longer backoff."
+          sleep 15
+
+      - name: Retry security evidence upload (attempt 3 of 3)
+        id: upload_security_evidence_attempt_3
+        if: always() && steps.upload_security_evidence_attempt_2.outcome == 'failure'
+        continue-on-error: true
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          path: artifacts/security-gate
+          if-no-files-found: error
+          retention-days: 30
+          overwrite: true
+
+      - name: Require security evidence upload
+        if: always()
+        shell: bash
+        env:
+          UPLOAD_ATTEMPT_1: ${{ steps.upload_security_evidence_attempt_1.outcome }}
+          UPLOAD_ATTEMPT_2: ${{ steps.upload_security_evidence_attempt_2.outcome }}
+          UPLOAD_ATTEMPT_3: ${{ steps.upload_security_evidence_attempt_3.outcome }}
+        run: |
+          set -euo pipefail
+          if [ "$UPLOAD_ATTEMPT_1" = success ] || [ "$UPLOAD_ATTEMPT_2" = success ] || [ "$UPLOAD_ATTEMPT_3" = success ]; then
+            echo "Security evidence upload succeeded within the three-attempt limit."
+          else
+            echo "::error::Security evidence upload failed after three attempts (outcomes: $UPLOAD_ATTEMPT_1, $UPLOAD_ATTEMPT_2, $UPLOAD_ATTEMPT_3)." >&2
+            exit 1
+          fi
 
       - name: Cleanup runner and Docker leftovers
         if: always() && inputs.run_prune
