@@ -61,6 +61,8 @@ The Dependabot file itself is optional to GitHub security updates, but Optimizr-
 
 The artifact created in the public repository replaces private repository names with deterministic aliases and stores no source snippets, secret names, environment values, hosts or deployment paths. The private issue job runs only after the public job succeeds, including successful upload of the redacted artifact; it then reruns the audit and updates a marker-delimited report in a private repository using `ORG_AUDIT_ISSUE_REF` and a separately scoped issue token. The private report includes the current GitHub Actions run link so the issue is traceable to the run and its sanitized artifact. Both jobs validate their configuration before making API calls; a missing value fails the workflow and is never reported as a successful or skipped audit.
 
+The workflow is limited to `schedule` and `workflow_dispatch` events. Both jobs run only when the selected ref is `refs/heads/main` and use the trusted `[self-hosted, Linux, local-docker]` runner. A manual dispatch targeting another ref skips both jobs before their secrets are exposed to job steps. The audit workflow does not use GitHub-hosted runners.
+
 Required secrets:
 
 - `ORG_AUDIT_REPOSITORIES`: newline/comma-separated `owner/name` allowlist;
@@ -72,6 +74,6 @@ All four values are required for a successful scheduled or manual run. A human o
 
 The workflow rejects blank or whitespace-only configuration before making API calls. The combined CLI independently rejects an empty normalized repository list, blank tokens, and a missing issue reference/token when an issue update was requested. It also fails if either public report file is absent or empty, if the upload action finds no files, or if the uploaded artifact ID or digest is missing. The private issue job is gated on the public job succeeding, so any of those failures prevents the issue update.
 
-Keep issue #167 open until a human-authorized `workflow_dispatch` run completes, the sanitized public artifact is downloadable, and the private issue shows the corresponding run link. A local test or configured secret alone is not operational recovery evidence.
+The central private issue reference has not been verified in this public repository and remains an owner-provided secret. Do not infer it from test fixtures or publish it here. After an owner-authorized `workflow_dispatch` on `main`, operational recovery requires a downloadable sanitized public artifact and a corresponding run link in the configured private issue. A local test or configured secret alone is not operational recovery evidence.
 
 The auditor never edits consumer repositories, enables Dependabot settings, creates pull requests, merges changes or receives production secrets.
