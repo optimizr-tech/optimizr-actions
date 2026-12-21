@@ -11,7 +11,8 @@ concurrency:
 jobs:
   public-report:
     name: Public redacted adoption report
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main'
+    runs-on: [self-hosted, Linux, local-docker]
     timeout-minutes: 20
     env:
       ORG_AUDIT_REPOSITORIES: ${{ secrets.ORG_AUDIT_REPOSITORIES }}
@@ -85,8 +86,8 @@ jobs:
   private-issue-report:
     name: Update private central audit issue
     needs: [public-report]
-    if: needs.public-report.result == 'success'
-    runs-on: ubuntu-latest
+    if: github.ref == 'refs/heads/main' && needs.public-report.result == 'success'
+    runs-on: [self-hosted, Linux, local-docker]
     timeout-minutes: 20
     env:
       ORG_AUDIT_REPOSITORIES: ${{ secrets.ORG_AUDIT_REPOSITORIES }}

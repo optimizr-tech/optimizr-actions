@@ -44,7 +44,7 @@ class OrgAuditTests(unittest.TestCase):
             for override in cases:
                 with self.subTest(cli=module, override=override), tempfile.TemporaryDirectory() as temp_dir:
                     environment = {
-                        "AUDIT_REPOSITORIES": "optimizr-tech/optimizr-actions",
+                        "AUDIT_REPOSITORIES": "example-org/repo-one",
                         "AUDIT_TOKEN": "test-token",
                     }
                     environment.update(override)
@@ -87,9 +87,9 @@ class OrgAuditTests(unittest.TestCase):
                     output_dir = Path(temp_dir) / "report"
                     error = StringIO()
                     environment = {
-                        "AUDIT_REPOSITORIES": "optimizr-tech/optimizr-actions",
+                        "AUDIT_REPOSITORIES": "example-org/repo-one",
                         "AUDIT_TOKEN": "test-token",
-                        "AUDIT_ISSUE_REF": "optimizr-tech/private#167",
+                        "AUDIT_ISSUE_REF": "example-org/audit-target#42",
                         "AUDIT_ISSUE_TOKEN": "test-issue-token",
                     }
                     environment.update(override)
@@ -174,7 +174,7 @@ jobs:
       - uses: optimizr-tech/optimizr-actions/.github/actions/update-release-badge@v1
 """,
         }
-        findings = audit_workflows("optimizr-tech/private-repo", "private", workflows)
+        findings = audit_workflows("example-org/private-repo", "private", workflows)
         rules = {finding.rule_id for finding in findings}
         self.assertTrue({
             "LEGACY_INFRA_OPS_REUSABLE",

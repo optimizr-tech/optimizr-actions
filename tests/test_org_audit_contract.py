@@ -73,7 +73,11 @@ class OrgAuditContractTests(unittest.TestCase):
             public_job.index("Verify public audit artifact upload"),
         )
         self.assertIn("needs: [public-report]", issue_job)
-        self.assertIn("if: needs.public-report.result == 'success'", issue_job)
+        self.assertIn(
+            "if: github.ref == 'refs/heads/main' && "
+            "needs.public-report.result == 'success'",
+            issue_job,
+        )
         self.assertIn("ORG_AUDIT_REPOSITORIES//[[:space:],]/", private_config)
         self.assertIn("ORG_AUDIT_TOKEN//[[:space:]]/", private_config)
         self.assertIn("ORG_AUDIT_ISSUE_REF//[[:space:]]/", private_config)
@@ -81,12 +85,25 @@ class OrgAuditContractTests(unittest.TestCase):
         self.assertIn("--issue-ref-env ORG_AUDIT_ISSUE_REF", issue_job)
         self.assertIn("--issue-token-env ORG_AUDIT_ISSUE_TOKEN", issue_job)
 
-    def test_public_job_is_read_only_hosted_and_uploads_only_public_report(self):
+    def test_audit_jobs_are_read_only_main_only_and_use_trusted_runner(self):
         text = (ROOT / ".github/workflows/org-adoption-audit.yml").read_text()
         self.assertIn("schedule:", text)
         self.assertIn("workflow_dispatch:", text)
-        self.assertIn("runs-on: ubuntu-latest", text)
         self.assertIn("permissions:\n  contents: read", text)
+        public_job = text.split("  public-report:\n", 1)[1].split(
+            "\n  private-issue-report:", 1
+        )[0]
+        issue_job = text.split("  private-issue-report:\n", 1)[1]
+        trusted_runner = "runs-on: [self-hosted, Linux, local-docker]"
+        self.assertIn("if: github.ref == 'refs/heads/main'", public_job)
+        self.assertIn(trusted_runner, public_job)
+        self.assertIn(
+            "if: github.ref == 'refs/heads/main' && "
+            "needs.public-report.result == 'success'",
+            issue_job,
+        )
+        self.assertIn(trusted_runner, issue_job)
+        self.assertNotIn("ubuntu-latest", public_job + issue_job)
         self.assertIn("ORG_AUDIT_REPOSITORIES", text)
         self.assertIn("ORG_AUDIT_TOKEN", text)
         self.assertIn("--public", text)
@@ -95,7 +112,8 @@ class OrgAuditContractTests(unittest.TestCase):
             text,
             r"private-issue-report:\n    name: .*\n"
             r"    needs: \[public-report\]\n"
-            r"    if: needs\.public-report\.result == 'success'",
+            r"    if: github\.ref == 'refs/heads/main' && "
+            r"needs\.public-report\.result == 'success'",
         )
         self.assertIn("ORG_AUDIT_RUN_URL", text)
         self.assertIn("--run-url-env ORG_AUDIT_RUN_URL", text)
