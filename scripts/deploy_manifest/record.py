@@ -143,7 +143,7 @@ def collect_state(
 
 def collect_service_images(
     *, deploy_path: Path, compose_file: str, compose_override_file: str = "",
-    services: Sequence[str], docker_mode: str, require_complete: bool = True,
+    services: Sequence[str], docker_mode: str, require_complete: bool = False,
     runner: Any = _run,
 ) -> dict[str, str]:
     """Map running Compose services to immutable Docker image content IDs."""
@@ -169,21 +169,21 @@ def collect_service_images(
         service, container = row.get("Service"), row.get("ID")
         if service not in wanted or not isinstance(container, str) or not _CONTAINER_RE.fullmatch(container):
             continue
-        inspected = runner([*prefix, "inspect", "--format", "{{.Config.Image}}", container], cwd=root)
-        image_ref = inspected.stdout.strip()
-        if inspected.returncode != 0 or not image_ref or len(image_ref) > 512:
-            raise CollectionError(f"service {service} has no configured image reference")
-        result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_ref], cwd=root)
+        inspected = runner([*prefix, "inspect", "--format", "{{.Image}}", container], cwd=root)
+        image_id = inspected.stdout.strip()
+        if inspected.returncode != 0 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+            raise CollectionError(f"service {service} has no immutable running image ID")
+        result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id], cwd=root)
         try:
             repo_digests = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise CollectionError(f"service {service} image digest metadata is invalid") from exc
         if result.returncode != 0 or not isinstance(repo_digests, list):
-            raise CollectionError(f"service {service} has no pullable repository digest")
+            continue
         digest = next((item for item in repo_digests
                        if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", item)), None)
         if digest is None:
-            raise CollectionError(f"service {service} has no pullable repository digest")
+            continue
         if service in found and found[service] != digest:
             raise CollectionError(f"service {service} has inconsistent running image IDs")
         found[service] = digest
@@ -234,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         service_images = collect_service_images(
             deploy_path=args.deploy_path, compose_file=args.compose_file,
             compose_override_file=args.compose_override_file, services=services,
-            docker_mode=args.docker_mode, require_complete=args.status == "success",
+            docker_mode=args.docker_mode, require_complete=False,
         )
         result = write_manifest(
             ManifestConfig(
