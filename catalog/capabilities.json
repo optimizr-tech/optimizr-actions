@@ -2446,8 +2446,11 @@
         "rollback_compatibility_guard_command": "",
         "run_prune": "",
         "runner_label": "",
+        "safe_health_command": "",
         "safe_pre_rollout_enabled": "",
         "safe_pre_rollout_services": "",
+        "safe_rollback_command": "",
+        "safe_rollout_command": "",
         "security_db_max_age_hours": "",
         "security_exceptions_file": "",
         "security_ignore_unfixed": "",
@@ -2479,7 +2482,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "a5245aa24d818b31304915985b827226d3621d384dbe516e42e185b9d8b3ba0a",
+      "source_sha256": "f2250ec89e19b0d9114763d14cdc839dde9bb3be4eef17b00f5b69f6cb8a5e9b",
       "trust_boundary": "trusted-push"
     },
     {

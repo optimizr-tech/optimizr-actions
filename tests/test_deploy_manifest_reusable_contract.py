@@ -71,10 +71,10 @@ class DeployManifestReusableContractTests(unittest.TestCase):
         self.assertIn("rollback_compatibility_guard_command:", workflow)
         self.assertLess(
             workflow.index("name: Require effective security remediation"),
-            workflow.index("name: Guard last-good manifest and run pre-rollout migration"),
+            workflow.index("name: Guard, migrate, rollout, verify health and recover"),
         )
         self.assertLess(
-            workflow.index("name: Guard last-good manifest and run pre-rollout migration"),
+            workflow.index("name: Guard, migrate, rollout, verify health and recover"),
             workflow.index("name: Roll out services"),
         )
 

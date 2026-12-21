@@ -109,6 +109,21 @@ on:
         required: false
         type: string
         default: ""
+      safe_rollout_command:
+        description: Caller-owned Compose candidate rollout command for safe pre-rollout mode
+        required: false
+        type: string
+        default: ""
+      safe_health_command:
+        description: Caller-owned health and smoke verification command
+        required: false
+        type: string
+        default: ""
+      safe_rollback_command:
+        description: Caller-owned rollback command consuming LAST_GOOD_SERVICE_IMAGES_JSON
+        required: false
+        type: string
+        default: ""
       health_timeout:
         description: Seconds to wait for the primary container to become healthy
         required: false
@@ -1113,7 +1128,7 @@ jobs:
           path: .optimizr-actions-pre-rollout
           persist-credentials: false
 
-      - name: Guard last-good manifest and run pre-rollout migration
+      - name: Guard, migrate, rollout, verify health and recover
         if: inputs.safe_pre_rollout_enabled
         shell: bash
         env:
@@ -1121,18 +1136,23 @@ jobs:
           PRE_ROLLOUT_SERVICES: ${{ inputs.safe_pre_rollout_services }}
           ROLLBACK_GUARD: ${{ inputs.rollback_compatibility_guard_command }}
           MIGRATION_COMMAND: ${{ inputs.pre_rollout_migration_command }}
+          ROLLOUT_COMMAND: ${{ inputs.safe_rollout_command }}
+          HEALTH_COMMAND: ${{ inputs.safe_health_command }}
+          ROLLBACK_COMMAND: ${{ inputs.safe_rollback_command }}
         run: |
           set -euo pipefail
-          [ -n "$PRE_ROLLOUT_SERVICES" ] && [ -n "$ROLLBACK_GUARD" ] && [ -n "$MIGRATION_COMMAND" ] || {
-            echo "::error::safe pre-rollout requires services, rollback guard, and migration command" >&2
+          [ -n "$PRE_ROLLOUT_SERVICES" ] && [ -n "$ROLLBACK_GUARD" ] && [ -n "$MIGRATION_COMMAND" ] && \
+            [ -n "$ROLLOUT_COMMAND" ] && [ -n "$HEALTH_COMMAND" ] && [ -n "$ROLLBACK_COMMAND" ] || {
+            echo "::error::safe pre-rollout requires services, guard, migration, rollout, health, and rollback commands" >&2
             exit 2
           }
           python3 .optimizr-actions-pre-rollout/scripts/deploy_manifest/pre_rollout.py \
             "$DEPLOY_PATH/.deploy-manifests/last-successful.json" \
-            "$PRE_ROLLOUT_SERVICES" "$ROLLBACK_GUARD" "$MIGRATION_COMMAND"
+            "$PRE_ROLLOUT_SERVICES" "$ROLLBACK_GUARD" "$MIGRATION_COMMAND" \
+            "$ROLLOUT_COMMAND" "$HEALTH_COMMAND" "$ROLLBACK_COMMAND"
 
       - name: Roll out services
-        if: inputs.services_up != ''
+        if: ${{ inputs.services_up != '' && !inputs.safe_pre_rollout_enabled }}
         shell: bash
         env:
           COMPOSE_UP_FLAGS: ${{ inputs.compose_up_flags }}
@@ -1168,6 +1188,7 @@ jobs:
           python3 "$VOLUME_HELPER_SCRIPT" probe
 
       - name: Wait for healthcheck
+        if: ${{ !inputs.safe_pre_rollout_enabled }}
         shell: bash
         run: |
           set -euo pipefail

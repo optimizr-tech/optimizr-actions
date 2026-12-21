@@ -25,7 +25,7 @@ def validate_last_successful(path: Path, services: Sequence[str]) -> dict:
     if not isinstance(payload.get("deployed_sha"), str) or not _SHA.fullmatch(payload["deployed_sha"]):
         raise ValueError("last-successful manifest SHA is invalid")
     mapping = payload.get("service_images")
-    if not isinstance(mapping, dict) or set(mapping) != set(services):
+    if not isinstance(mapping, dict) or not set(services).issubset(mapping):
         raise ValueError("last-successful manifest service mapping is incomplete")
     if any(not isinstance(ref, str) or not _DIGEST.fullmatch(ref) for ref in mapping.values()):
         raise ValueError("last-successful manifest contains a non-immutable image")
@@ -49,13 +49,51 @@ def run_guard_and_migration(
             raise RuntimeError(f"{label} failed")
 
 
+def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migration: str,
+                      rollout: str, health: str, rollback: str,
+                      run: Callable = subprocess.run) -> str:
+    """Run guarded migration, bounded transient rollout, health, and last-good recovery."""
+    payload = validate_last_successful(manifest, services)
+    if not all(x.strip() for x in (guard, migration, rollout, health, rollback)):
+        raise ValueError("safe rollout requires guard, migration, rollout, health and rollback commands")
+    if "LAST_GOOD_SERVICE_IMAGES_JSON" not in rollback:
+        raise ValueError("rollback command must consume LAST_GOOD_SERVICE_IMAGES_JSON")
+    env = {**os.environ, "LAST_SUCCESSFUL_MANIFEST": str(manifest),
+           "LAST_GOOD_SERVICE_IMAGES_JSON": json.dumps(payload["service_images"], sort_keys=True),
+           "PRE_ROLLOUT_SERVICES": " ".join(services)}
+    def execute(command):
+        return run(["bash", "-euo", "pipefail", "-c", command], env=env,
+                   check=False, capture_output=True, text=True)
+    if execute(guard).returncode:
+        raise RuntimeError("rollback compatibility guard failed before migration")
+    if execute(migration).returncode:
+        raise RuntimeError("pre-rollout migration failed before service rollout")
+    result = None
+    for attempt in range(3):
+        result = execute(rollout)
+        if result.returncode == 0:
+            break
+        output = (getattr(result, "stdout", "") or "") + (getattr(result, "stderr", "") or "")
+        if attempt == 2 or not any(token in output.lower() for token in ("no such container", "container is being removed", "container name already in use")):
+            break
+    failure = result.returncode != 0
+    if not failure:
+        failure = execute(health).returncode != 0
+    if not failure:
+        return "passed"
+    recovered = execute(rollback).returncode == 0
+    if recovered:
+        raise RuntimeError("rollout or health failed; last-good digest rollback completed")
+    raise RuntimeError("rollout or health failed; last-good rollback also failed; operator recovery required")
+
+
 def main() -> int:
     import sys
-    if len(sys.argv) != 5:
-        print("usage: pre_rollout.py LAST_SUCCESSFUL SERVICES GUARD MIGRATION", file=sys.stderr)
+    if len(sys.argv) != 8:
+        print("usage: pre_rollout.py LAST_SUCCESSFUL SERVICES GUARD MIGRATION ROLLOUT HEALTH ROLLBACK", file=sys.stderr)
         return 2
     try:
-        run_guard_and_migration(Path(sys.argv[1]), sys.argv[2].split(), sys.argv[3], sys.argv[4])
+        run_safe_sequence(Path(sys.argv[1]), sys.argv[2].split(), *sys.argv[3:])
     except (RuntimeError, ValueError) as exc:
         print(f"safe pre-rollout blocked: {exc}", file=sys.stderr)
         return 1
