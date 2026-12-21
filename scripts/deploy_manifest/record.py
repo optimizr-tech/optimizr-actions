@@ -143,7 +143,8 @@ def collect_state(
 
 def collect_service_images(
     *, deploy_path: Path, compose_file: str, compose_override_file: str = "",
-    services: Sequence[str], docker_mode: str, runner: Any = _run,
+    services: Sequence[str], docker_mode: str, require_complete: bool = True,
+    runner: Any = _run,
 ) -> dict[str, str]:
     """Map running Compose services to immutable Docker image content IDs."""
     root = deploy_path.resolve(strict=True)
@@ -186,7 +187,7 @@ def collect_service_images(
         if service in found and found[service] != digest:
             raise CollectionError(f"service {service} has inconsistent running image IDs")
         found[service] = digest
-    if set(found) != wanted:
+    if require_complete and set(found) != wanted:
         raise CollectionError("running Compose services do not cover the requested manifest set")
     return found
 
@@ -233,7 +234,7 @@ def main(argv: list[str] | None = None) -> int:
         service_images = collect_service_images(
             deploy_path=args.deploy_path, compose_file=args.compose_file,
             compose_override_file=args.compose_override_file, services=services,
-            docker_mode=args.docker_mode,
+            docker_mode=args.docker_mode, require_complete=args.status == "success",
         )
         result = write_manifest(
             ManifestConfig(

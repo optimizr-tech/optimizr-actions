@@ -46,6 +46,15 @@ class DeployManifestRecordTests(unittest.TestCase):
                     deploy_path=root, compose_file="docker-compose.yml", services=["api"],
                     docker_mode="direct", runner=lambda *_args, **_kwargs: Result(stdout="[]"))
 
+    def test_failed_manifest_can_record_partial_service_mapping(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            self.assertEqual({}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api", "admin"],
+                docker_mode="direct", require_complete=False,
+                runner=lambda *_args, **_kwargs: Result(stdout="[]")))
+
     def test_collects_state_with_fixed_docker_argv(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             deploy_path = Path(temporary)
