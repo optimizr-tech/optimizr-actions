@@ -63,6 +63,21 @@ class DeployManifestReusableContractTests(unittest.TestCase):
             self.assertNotIn("actions/upload-artifact@v", workflow)
             self.assertIn("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", workflow)
 
+    def test_safe_pre_rollout_is_opt_in_and_runs_after_security_before_rollout(self) -> None:
+        workflow = self.monorepo
+        self.assertIn("safe_pre_rollout_enabled:", workflow)
+        self.assertIn("default: false", workflow)
+        self.assertIn("pre_rollout_migration_command:", workflow)
+        self.assertIn("rollback_compatibility_guard_command:", workflow)
+        self.assertLess(
+            workflow.index("name: Require effective security remediation"),
+            workflow.index("name: Guard last-good manifest and run pre-rollout migration"),
+        )
+        self.assertLess(
+            workflow.index("name: Guard last-good manifest and run pre-rollout migration"),
+            workflow.index("name: Roll out services"),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

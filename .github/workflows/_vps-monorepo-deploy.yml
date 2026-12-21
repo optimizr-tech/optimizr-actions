@@ -89,6 +89,26 @@ on:
         required: false
         type: string
         default: ""
+      safe_pre_rollout_enabled:
+        description: Opt in to last-good-manifest guarded pre-rollout migration
+        required: false
+        type: boolean
+        default: false
+      safe_pre_rollout_services:
+        description: Exact changed stateless services covered by the migration
+        required: false
+        type: string
+        default: ""
+      pre_rollout_migration_command:
+        description: Caller-owned migration command using candidate images
+        required: false
+        type: string
+        default: ""
+      rollback_compatibility_guard_command:
+        description: Caller-owned fail-closed check for schema 0064 and revocation-aware last-good images
+        required: false
+        type: string
+        default: ""
       health_timeout:
         description: Seconds to wait for the primary container to become healthy
         required: false
@@ -1083,6 +1103,33 @@ jobs:
             echo "::error::Image security gate blocked deployment: classification=${SECURITY_CLASSIFICATION} failure_reason=${failure_reason} rebuild=${REBUILD_RESULT} fixable=${FIXABLE_COUNT} unfixed=${UNFIXED_COUNT} misconfigurations=${MISCONFIGURATION_COUNT} secrets=${SECRET_COUNT}" >&2
             exit 1
           fi
+
+      - name: Checkout safe pre-rollout implementation
+        if: inputs.safe_pre_rollout_enabled
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-pre-rollout
+          persist-credentials: false
+
+      - name: Guard last-good manifest and run pre-rollout migration
+        if: inputs.safe_pre_rollout_enabled
+        shell: bash
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+          PRE_ROLLOUT_SERVICES: ${{ inputs.safe_pre_rollout_services }}
+          ROLLBACK_GUARD: ${{ inputs.rollback_compatibility_guard_command }}
+          MIGRATION_COMMAND: ${{ inputs.pre_rollout_migration_command }}
+        run: |
+          set -euo pipefail
+          [ -n "$PRE_ROLLOUT_SERVICES" ] && [ -n "$ROLLBACK_GUARD" ] && [ -n "$MIGRATION_COMMAND" ] || {
+            echo "::error::safe pre-rollout requires services, rollback guard, and migration command" >&2
+            exit 2
+          }
+          python3 .optimizr-actions-pre-rollout/scripts/deploy_manifest/pre_rollout.py \
+            "$DEPLOY_PATH/.deploy-manifests/last-successful.json" \
+            "$PRE_ROLLOUT_SERVICES" "$ROLLBACK_GUARD" "$MIGRATION_COMMAND"
 
       - name: Roll out services
         if: inputs.services_up != ''
