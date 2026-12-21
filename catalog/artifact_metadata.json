@@ -161,7 +161,7 @@
       "runner": ["self-hosted-persistent"],
       "trust_boundary": "trusted-push",
       "evidence": "Required artifact upload with three bounded attempts and a blocking final result",
-      "examples": ["uses: optimizr-tech/optimizr-actions/.github/actions/upload-artifact-with-retries@v1"],
+      "examples": ["uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries"],
       "known_limitations": "Uses overwrite for same-name retries; all failed attempts keep the caller job failed"
     },
     ".github/actions/validate-deploy-env/action.yml": {

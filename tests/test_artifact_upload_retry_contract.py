@@ -94,18 +94,40 @@ class ArtifactUploadRetryContractTests(unittest.TestCase):
 
     def test_both_deploy_workflows_keep_upload_required_and_manifest_always(self) -> None:
         expected_action = (
-            "optimizr-tech/optimizr-actions/.github/actions/"
-            "upload-artifact-with-retries@v1"
+            "./.optimizr-actions-upload-helper/.github/actions/"
+            "upload-artifact-with-retries"
         )
+        expected_checkout = ".optimizr-actions-upload-helper"
         for relative_path in DEPLOY_WORKFLOWS:
             with self.subTest(workflow=relative_path):
                 workflow = yaml.safe_load(
                     (ROOT / relative_path).read_text(encoding="utf-8")
                 )
                 steps = workflow["jobs"]["deploy"]["steps"]
+                checkout = next(
+                    step
+                    for step in steps
+                    if step.get("name") == "Checkout coherent artifact retry helper"
+                )
+                checkout_index = steps.index(checkout)
+                self.assertEqual(
+                    "always() && steps.artifact-retry-helper-path.outputs.available == 'true'",
+                    checkout["if"],
+                )
+                self.assertIn("actions/checkout@", checkout["uses"])
+                self.assertEqual("${{ job.workflow_repository }}", checkout["with"]["repository"])
+                self.assertEqual("${{ job.workflow_sha }}", checkout["with"]["ref"])
+                self.assertEqual(expected_checkout, checkout["with"]["path"])
+                self.assertEqual(
+                    ".github/actions/upload-artifact-with-retries",
+                    checkout["with"]["sparse-checkout"],
+                )
+                self.assertFalse(checkout["with"]["persist-credentials"])
+
                 upload = next(
                     step for step in steps if step.get("name") == "Upload security evidence"
                 )
+                self.assertLess(checkout_index, steps.index(upload))
                 self.assertEqual("always()", upload["if"])
                 self.assertEqual(expected_action, upload["uses"])
                 self.assertNotIn("continue-on-error", upload)
@@ -131,6 +153,31 @@ class ArtifactUploadRetryContractTests(unittest.TestCase):
                 self.assertLess(upload_index, cleanup_index)
                 self.assertLess(upload_index, manifest_index)
                 self.assertIn("always()", steps[manifest_index]["if"])
+
+                # Exercise the exact retry gate that this workflow's checked-out
+                # action uses, for both recovered and permanent upload failures.
+                for outcomes, expected_code in (
+                    (("failure", "success", "skipped"), 0),
+                    (("failure", "failure", "failure"), 1),
+                ):
+                    result = _run_gate(outcomes)
+                    self.assertEqual(expected_code, result.returncode, result.stderr)
+
+    def test_retry_helper_files_exist_at_the_reusable_workflow_sha(self) -> None:
+        for relative_path in (
+            ".github/actions/upload-artifact-with-retries/action.yml",
+            ".github/actions/upload-artifact-with-retries/verify_upload_result.py",
+        ):
+            with self.subTest(path=relative_path):
+                result = subprocess.run(
+                    ["git", "show", f"HEAD:{relative_path}"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                self.assertEqual(0, result.returncode, result.stderr)
+                self.assertTrue(result.stdout.strip())
 
 
 if __name__ == "__main__":

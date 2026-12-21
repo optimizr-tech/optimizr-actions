@@ -62,7 +62,7 @@ class DeployManifestReusableContractTests(unittest.TestCase):
             self.assertNotIn("actions/checkout@v", workflow)
             self.assertNotIn("actions/upload-artifact@v", workflow)
             self.assertIn(
-                "uses: optimizr-tech/optimizr-actions/.github/actions/upload-artifact-with-retries@v1",
+                "uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries",
                 workflow,
             )
 
