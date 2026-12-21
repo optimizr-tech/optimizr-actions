@@ -61,8 +61,8 @@ class PreRolloutTests(unittest.TestCase):
             def run(args, **kwargs):
                 events.append(args[-1]); return Result()
             self.assertEqual("passed", run_safe_sequence(self.manifest(Path(tmp)),
-                ["api", "storefront", "admin"], "guard", "migration", "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run))
-            self.assertEqual(["guard", "migration", "rollout", "health"], events)
+                ["api", "storefront", "admin"], 'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run))
+            self.assertEqual(['guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health"], events)
 
     def test_transient_rollout_retries_once_then_health(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -73,7 +73,7 @@ class PreRolloutTests(unittest.TestCase):
                     r=Result(1); r.stderr="No such container"; return r
                 return Result()
             run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
-                              "guard", "migration", "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+                              'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
             self.assertEqual(2, events.count("rollout")); self.assertIn("health", events)
 
     def test_permanent_rollout_failure_rolls_back(self):
@@ -84,18 +84,18 @@ class PreRolloutTests(unittest.TestCase):
                 return Result(1) if args[-1] == "rollout" else Result()
             with self.assertRaisesRegex(RuntimeError,"rollback completed"):
                 run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
-                                  "guard", "migration", "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+                                  'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
             self.assertTrue(events[-1][0].startswith("rollback ")); self.assertIn("@sha256:",events[-1][1])
 
     def test_migration_failure_never_rolls_out(self):
         with tempfile.TemporaryDirectory() as tmp:
             events=[]
             def run(args, **kwargs):
-                events.append(args[-1]); return Result(1 if args[-1] == "migration" else 0)
+                events.append(args[-1]); return Result(1 if args[-1].startswith("migration ") else 0)
             with self.assertRaisesRegex(RuntimeError,"migration failed"):
                 run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
-                                  "guard", "migration", "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
-            self.assertEqual(["guard", "migration"],events)
+                                  'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+            self.assertEqual(2, len(events)); self.assertTrue(events[-1].startswith("migration "))
 
     def test_health_failure_rolls_back_and_preserves_failed_result(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -104,7 +104,7 @@ class PreRolloutTests(unittest.TestCase):
                 events.append(args[-1]); return Result(1 if args[-1] == "health" else 0)
             with self.assertRaisesRegex(RuntimeError,"rollback completed"):
                 run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
-                                  "guard", "migration", "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+                                  'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
             self.assertTrue(events[-1].startswith("rollback "))
 
     def test_unsafe_last_good_guard_blocks_all_mutations(self):
@@ -113,7 +113,7 @@ class PreRolloutTests(unittest.TestCase):
             payload["service_images"]["api"]="sha256:"+"a"*64; path.write_text(json.dumps(payload))
             events=[]
             with self.assertRaisesRegex(ValueError,"immutable"):
-                run_safe_sequence(path,["api","storefront","admin"],"guard","migration","rollout","health","rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                run_safe_sequence(path,["api","storefront","admin"],'guard "$LAST_SUCCESSFUL_MANIFEST"','migration "$PRE_ROLLOUT_SERVICES"',"rollout","health","rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
                                   lambda *a,**k: events.append(a) or Result())
             self.assertEqual([],events)
 

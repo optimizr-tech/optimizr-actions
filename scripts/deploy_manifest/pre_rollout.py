@@ -58,6 +58,10 @@ def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migra
         raise ValueError("safe rollout requires guard, migration, rollout, health and rollback commands")
     if "LAST_GOOD_SERVICE_IMAGES_JSON" not in rollback:
         raise ValueError("rollback command must consume LAST_GOOD_SERVICE_IMAGES_JSON")
+    if "LAST_SUCCESSFUL_MANIFEST" not in guard:
+        raise ValueError("rollback guard must inspect LAST_SUCCESSFUL_MANIFEST")
+    if "PRE_ROLLOUT_SERVICES" not in migration:
+        raise ValueError("migration command must consume PRE_ROLLOUT_SERVICES")
     env = {**os.environ, "LAST_SUCCESSFUL_MANIFEST": str(manifest),
            "LAST_GOOD_SERVICE_IMAGES_JSON": json.dumps(payload["service_images"], sort_keys=True),
            "PRE_ROLLOUT_SERVICES": " ".join(services)}

@@ -14,7 +14,7 @@ revision 0064 or newer and a revocation-aware application capability tied to
 the manifest SHA. An unmarked legacy manifest is rejected before migration or
 service changes.
 
-The rollout command is retried at most three times, and only when its captured
+The guard command must read `LAST_SUCCESSFUL_MANIFEST`; the migration command must consume `PRE_ROLLOUT_SERVICES`; and the rollback command must consume `LAST_GOOD_SERVICE_IMAGES_JSON`. The rollout command is retried at most three times, and only when its captured
 output contains a recognized transient container conflict. Permanent failures
 and failed health/smoke checks invoke the rollback command. That command
 receives the verified mapping as `LAST_GOOD_SERVICE_IMAGES_JSON` and must
