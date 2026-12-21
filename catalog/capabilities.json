@@ -2515,14 +2515,21 @@
         "host_cleanup_lock_path": "",
         "image_age_threshold": "",
         "pre_deploy_validation": "",
+        "pre_rollout_migration_command": "",
         "prebuilt_compose_file": "",
         "prebuilt_images_json": "",
         "recreate_services": "",
         "registry": "",
         "registry_auth_mode": "",
         "release_manifest_json": "",
+        "rollback_compatibility_guard_command": "",
         "run_prune": "",
         "runner_label": "",
+        "safe_health_command": "",
+        "safe_pre_rollout_enabled": "",
+        "safe_pre_rollout_services": "",
+        "safe_rollback_command": "",
+        "safe_rollout_command": "",
         "security_baseline_file": "",
         "security_db_max_age_hours": "",
         "security_exceptions_file": "",
@@ -2551,7 +2558,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "e89788b6b75c402a6e817120a8b8337f1d7c4620e5a1013818d0b51a18242a3f",
+      "source_sha256": "900f8e11260a123152d3338d4617e03f93e2b3dbd0e06873174fb6b8955b711e",
       "trust_boundary": "trusted-push"
     },
     {

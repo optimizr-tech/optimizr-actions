@@ -80,6 +80,33 @@ class PreRolloutTests(unittest.TestCase):
                 ["api", "storefront", "admin"], 'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run))
             self.assertEqual(['guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", "health"], events)
 
+    def test_full_success_sequence_runs_every_post_rollout_check(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            events = []
+
+            def run(args, **kwargs):
+                events.append(args[-1])
+                return Result()
+
+            checks = ["caller health", "volume probe", "primary health", "final container check"]
+            self.assertEqual(
+                "passed",
+                run_safe_sequence(
+                    self.manifest(Path(tmp)),
+                    ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"',
+                    'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout",
+                    checks,
+                    "rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                    run,
+                ),
+            )
+            self.assertEqual(
+                ['guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"', "rollout", *checks],
+                events,
+            )
+
     def test_transient_rollout_retries_once_then_health(self):
         with tempfile.TemporaryDirectory() as tmp:
             events = []

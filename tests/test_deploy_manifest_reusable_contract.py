@@ -78,6 +78,36 @@ class DeployManifestReusableContractTests(unittest.TestCase):
             workflow.index("name: Roll out services"),
         )
 
+    def test_self_hosted_safe_pre_rollout_is_additive_and_wraps_rollout_checks(self) -> None:
+        workflow = self.generic
+        for name in (
+            "safe_pre_rollout_enabled",
+            "safe_pre_rollout_services",
+            "pre_rollout_migration_command",
+            "rollback_compatibility_guard_command",
+            "safe_rollout_command",
+            "safe_health_command",
+            "safe_rollback_command",
+        ):
+            self.assertIn(f"      {name}:", workflow)
+        safe_switch = workflow.split("      safe_pre_rollout_enabled:", 1)[1].split("      safe_pre_rollout_services:", 1)[0]
+        self.assertIn("default: false", safe_switch)
+
+        validate = workflow.index("name: Validate safe pre-rollout configuration")
+        checkout = workflow.index("name: Checkout safe pre-rollout implementation")
+        transaction = workflow.index("name: Guard, migrate, roll out, verify health and recover")
+        legacy_rollout = workflow.index("name: Roll out and verify primary container")
+        self.assertLess(workflow.index("name: Enforce final image security result"), validate)
+        self.assertLess(validate, checkout)
+        self.assertLess(checkout, transaction)
+        self.assertLess(transaction, legacy_rollout)
+        self.assertIn("deploy_manifest_enabled so a verified last-good state is available", workflow)
+        self.assertIn("VOLUME_MANIFEST:", workflow[transaction:legacy_rollout])
+        self.assertIn("safe_rollback_command", workflow[transaction:legacy_rollout])
+        self.assertIn("pre_rollout.py", workflow[transaction:legacy_rollout])
+        self.assertIn("!inputs.safe_pre_rollout_enabled", workflow[legacy_rollout:])
+        self.assertIn("inputs.safe_pre_rollout_enabled && job.status == 'success' && 'passed'", workflow)
+
     def test_safe_transaction_contains_post_rollout_checks_and_recovery(self) -> None:
         workflow = self.monorepo
         transaction = workflow.split("- name: Guard, migrate, rollout, verify health and recover", 1)[1]
