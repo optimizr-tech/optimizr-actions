@@ -1131,12 +1131,12 @@ jobs:
 
       - name: Upload security evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: optimizr-tech/optimizr-actions/.github/actions/upload-artifact-with-retries@v1
         with:
-          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          artifact_name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
           path: artifacts/security-gate
-          if-no-files-found: error
-          retention-days: 30
+          if_no_files_found: error
+          retention_days: '30'
 
       - name: Cleanup runner and Docker leftovers
         if: always() && inputs.run_prune

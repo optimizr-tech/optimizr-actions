@@ -156,6 +156,14 @@
       "trust_boundary": "trusted-push",
       "evidence": "Release SVG badge patch with explicit target branch; optional commit and push"
     },
+    ".github/actions/upload-artifact-with-retries/action.yml": {
+      "category": "deploy",
+      "runner": ["self-hosted-persistent"],
+      "trust_boundary": "trusted-push",
+      "evidence": "Required artifact upload with three bounded attempts and a blocking final result",
+      "examples": ["uses: optimizr-tech/optimizr-actions/.github/actions/upload-artifact-with-retries@v1"],
+      "known_limitations": "Uses overwrite for same-name retries; all failed attempts keep the caller job failed"
+    },
     ".github/actions/validate-deploy-env/action.yml": {
       "trust_boundary": "trusted-push",
       "evidence": "Fail-closed confirmation that required secrets and vars exist before env injection",
