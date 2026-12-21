@@ -225,6 +225,41 @@ on:
         required: false
         type: string
         default: not-reported
+      safe_pre_rollout_enabled:
+        description: Opt in to a last-good-manifest guarded pre-rollout migration and rollback transaction
+        required: false
+        type: boolean
+        default: false
+      safe_pre_rollout_services:
+        description: Exact changed stateless Compose services covered by the migration
+        required: false
+        type: string
+        default: ""
+      pre_rollout_migration_command:
+        description: Caller-owned migration command using the candidate image
+        required: false
+        type: string
+        default: ""
+      rollback_compatibility_guard_command:
+        description: Caller-owned fail-closed check for last-good rollback compatibility
+        required: false
+        type: string
+        default: ""
+      safe_rollout_command:
+        description: Caller-owned Compose command that applies the candidate services
+        required: false
+        type: string
+        default: ""
+      safe_health_command:
+        description: Caller-owned health and smoke verification command
+        required: false
+        type: string
+        default: ""
+      safe_rollback_command:
+        description: Caller-owned rollback command consuming LAST_GOOD_SERVICE_IMAGES_JSON
+        required: false
+        type: string
+        default: ""
       deploy_snapshot_enabled:
         description: Create a secret-free deploy snapshot before synchronization
         required: false
@@ -1054,7 +1089,103 @@ jobs:
           fi
           compose_cmd run --rm --no-deps --entrypoint '' nginx nginx -t
 
+      - name: Validate safe pre-rollout configuration
+        if: inputs.safe_pre_rollout_enabled
+        shell: bash
+        env:
+          DEPLOY_MANIFEST_ENABLED: ${{ inputs.deploy_manifest_enabled }}
+          PRE_ROLLOUT_SERVICES: ${{ inputs.safe_pre_rollout_services }}
+          ROLLBACK_GUARD: ${{ inputs.rollback_compatibility_guard_command }}
+          MIGRATION_COMMAND: ${{ inputs.pre_rollout_migration_command }}
+          ROLLOUT_COMMAND: ${{ inputs.safe_rollout_command }}
+          HEALTH_COMMAND: ${{ inputs.safe_health_command }}
+          ROLLBACK_COMMAND: ${{ inputs.safe_rollback_command }}
+        run: |
+          set -euo pipefail
+          [ "$DEPLOY_MANIFEST_ENABLED" = true ] || {
+            echo "::error::safe pre-rollout requires deploy_manifest_enabled so a verified last-good state is available" >&2
+            exit 2
+          }
+          [ -n "$PRE_ROLLOUT_SERVICES" ] && [ -n "$ROLLBACK_GUARD" ] && [ -n "$MIGRATION_COMMAND" ] && \
+            [ -n "$ROLLOUT_COMMAND" ] && [ -n "$HEALTH_COMMAND" ] && [ -n "$ROLLBACK_COMMAND" ] || {
+            echo "::error::safe pre-rollout requires services, guard, migration, rollout, health, and rollback commands" >&2
+            exit 2
+          }
+
+      - name: Checkout safe pre-rollout implementation
+        if: inputs.safe_pre_rollout_enabled
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-pre-rollout
+          persist-credentials: false
+
+      - name: Guard, migrate, roll out, verify health and recover
+        if: inputs.safe_pre_rollout_enabled
+        shell: bash
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+          PRE_ROLLOUT_SERVICES: ${{ inputs.safe_pre_rollout_services }}
+          ROLLBACK_GUARD: ${{ inputs.rollback_compatibility_guard_command }}
+          MIGRATION_COMMAND: ${{ inputs.pre_rollout_migration_command }}
+          ROLLOUT_COMMAND: ${{ inputs.safe_rollout_command }}
+          HEALTH_COMMAND: ${{ inputs.safe_health_command }}
+          ROLLBACK_COMMAND: ${{ inputs.safe_rollback_command }}
+          VOLUME_MANIFEST: ${{ steps.validate-volume-contract.outputs.manifest_path }}
+          VOLUME_HELPER_SCRIPT: ${{ steps.stage-volume-helper.outputs.script_path }}
+          DOCKER_CONFIG_DIR: ${{ runner.temp }}/optimizr-ghcr-docker-config
+          REGISTRY_AUTH_MODE: ${{ inputs.registry_auth_mode }}
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode }}
+          CONTAINER_NAME: ${{ inputs.container_name }}
+          HEALTH_TIMEOUT: ${{ inputs.health_timeout }}
+        run: |
+          set -euo pipefail
+          if [ "$DEPLOYMENT_MODE" = prebuilt-images ] && [ "$REGISTRY_AUTH_MODE" != anonymous ]; then
+            export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
+          fi
+          HEALTH_CHECKS_JSON="$(python3 - <<'PY'
+          import json
+          import os
+
+          checks = [os.environ["HEALTH_COMMAND"]]
+          if os.environ.get("VOLUME_MANIFEST"):
+              checks.append('cd "$DEPLOY_PATH" && python3 "$VOLUME_HELPER_SCRIPT" probe')
+          checks.append('''elapsed=0
+          while [ "$elapsed" -lt "$HEALTH_TIMEOUT" ]; do
+            status="$(docker_cmd inspect -f '{{.State.Health.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo 'not found')"
+            if [ "$status" = healthy ]; then
+              exit 0
+            fi
+            if [ "$status" = 'not found' ] || [ -z "$status" ]; then
+              docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+              exit 1
+            fi
+            sleep 5
+            elapsed=$((elapsed + 5))
+          done
+          docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+          exit 1''')
+          checks.append('''for _ in 1 2 3; do
+            running="$(docker_cmd inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || echo false)"
+            health="$(docker_cmd inspect -f '{{.State.Health.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo none)"
+            if [ "$running" = true ] && [ "$health" = healthy ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+          exit 1''')
+          print(json.dumps(checks))
+          PY
+          )"
+          python3 .optimizr-actions-pre-rollout/scripts/deploy_manifest/pre_rollout.py \
+            "$DEPLOY_PATH/.deploy-manifests/last-successful.json" \
+            "$PRE_ROLLOUT_SERVICES" "$ROLLBACK_GUARD" "$MIGRATION_COMMAND" \
+            "$ROLLOUT_COMMAND" "$HEALTH_CHECKS_JSON" "$ROLLBACK_COMMAND"
+
       - name: Roll out and verify primary container
+        if: ${{ !inputs.safe_pre_rollout_enabled }}
         shell: bash
         env:
           DOCKER_CONFIG_DIR: ${{ runner.temp }}/optimizr-ghcr-docker-config
@@ -1252,7 +1383,7 @@ jobs:
           container_name: ${{ inputs.container_name }}
           docker_mode: ${{ inputs.docker_mode }}
           status: ${{ job.status == 'success' && 'success' || 'failure' }}
-          migration_result: ${{ inputs.deploy_manifest_migration_result }}
+          migration_result: ${{ inputs.safe_pre_rollout_enabled && job.status == 'success' && 'passed' || inputs.deploy_manifest_migration_result }}
           optional_build_result: not-reported
           security_initial_result: ${{ steps.security-final.outputs.initial_result || 'not-run' }}
           security_rebuild_attempted: ${{ steps.security-final.outputs.rebuild_attempted || 'false' }}
