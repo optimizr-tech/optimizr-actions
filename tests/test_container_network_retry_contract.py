@@ -70,6 +70,7 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
                 self.assertIn('name: ${{ env.BUILDKIT_BUILDER_NAME }}', setup)
                 self.assertIn("driver: docker-container", setup)
                 self.assertIn("cleanup: false", setup)
+                self.assertNotIn("endpoint:", setup)
                 self.assertIn("if: always()", cleanup)
                 self.assertIn('docker buildx rm "$BUILDKIT_BUILDER_NAME"', cleanup)
                 self.assertLess(job.index(cli), job.index(pull))
@@ -91,11 +92,15 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
                         raise RuntimeError("Docker Hub is unavailable")
                     pull_count += 1
 
+                def pinned_action_bootstrap(*, builder_exists: bool, endpoint: str | None = None) -> None:
+                    # Mirrors the pinned action's builderExists pull condition.
+                    if not builder_exists and not endpoint:
+                        docker_pull()
+
                 docker_pull()  # Retry-wrapped pinned image prefetch.
                 builder_exists = True  # Buildx create uses only the cached digest.
                 registry_online = False
-                if not builder_exists:  # Pinned action's builderExists pull branch.
-                    docker_pull()
+                pinned_action_bootstrap(builder_exists=builder_exists)
 
                 self.assertEqual(1, pull_count)
 
