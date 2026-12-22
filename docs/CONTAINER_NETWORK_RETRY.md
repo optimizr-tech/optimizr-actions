@@ -31,14 +31,37 @@ Covered operations:
 | `_container-candidate-promote.yml` | `docker/login-action`, candidate `imagetools inspect` (index, SBOM, provenance), `docker pull` of the candidate digest, `imagetools create` promotion |
 | `resolve-image-manifest` | `docker pull` of every Compose service image |
 
+The build and promotion jobs in `_container-build-publish.yml` pre-pull their
+pinned multi-platform BuildKit image through the retry wrapper and check that
+the local RepoDigests entry matches the immutable reference before Buildx
+starts. The Buildx action receives that same digest, so bootstrap does not fall
+back to the mutable Docker Hub `buildx-stable-1` tag.
+
+Promotion itself only manipulates registry manifests: a local
+`imagetools create --dry-run` succeeded with the Docker driver and needs no BuildKit
+container. The workflow keeps `setup-buildx-action` in promotion because
+`runner_json` accepts caller-provided runners and there is no contract that
+their Buildx CLI is preinstalled. This preserves existing runner support while
+the pinned pre-pull makes its builder bootstrap retryable. The persistent
+per-runner builder and trust-profile proposal remains separate in issue #344.
+
+The repository has four `setup-buildx-action` uses in three reusable workflows:
+two in `_container-build-publish.yml` (build and promotion), one in
+`_container-candidate-promote.yml`, and one conditional setup in
+`_docker-compose-validate.yml`. Only the two publisher setup steps are changed
+here. The candidate revalidation and Compose validation workflows remain
+unchanged because their runner contracts and triggering failure were not part
+of this fix.
+
 All wrapped commands go through `scripts/container_release/retry_network.py`.
 The tag-to-digest read-after-write check keeps its own bounded retry in
 `verify_published_digest.py`; HTTP `401` refresh during `export-then-push`
 stays in `push_oci_layout.py`.
 
-Not covered on purpose: the BuildKit build itself (`docker/build-push-action`)
-and `docker/setup-buildx-action`. Retrying a build would rerun the whole build
-and change the meaning of `steps.build.outcome`; use the job rerun for those.
+Not covered on purpose: the BuildKit build itself (`docker/build-push-action`).
+Retrying a build would rerun the whole build and change the meaning of
+`steps.build.outcome`; use the job rerun for that. BuildKit image bootstrap is
+covered by the pinned pre-pull above.
 
 ## Classification and failure modes
 

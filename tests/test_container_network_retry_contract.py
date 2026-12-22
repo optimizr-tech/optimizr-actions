@@ -33,6 +33,29 @@ def _step(content: str, name: str) -> str:
 
 
 class ContainerNetworkRetryContractTests(unittest.TestCase):
+    def test_build_jobs_prefetch_and_pin_buildkit_before_bootstrap(self) -> None:
+        content = _read(BUILD)
+        expected_image = (
+            "moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
+        )
+        for start, end in (("  build:", "  aggregate_policy:"), ("  promote:", "  aggregate:")):
+            job = content[content.index(start):content.index(end, content.index(start))]
+            with self.subTest(job=start.strip()):
+                self.assertIn("Pull and verify pinned BuildKit image", job)
+                pull = _step(job, "Pull and verify pinned BuildKit image")
+                setup = _step(job, "Set up Buildx")
+
+                self.assertIn(f"BUILDKIT_IMAGE: {expected_image}", job)
+                self.assertIn('python3 "$RETRY_NETWORK"', pull)
+                self.assertIn('--label "docker pull pinned BuildKit image"', pull)
+                self.assertIn('--attempts "$NETWORK_RETRY_ATTEMPTS"', pull)
+                self.assertIn('--backoff-seconds "$NETWORK_RETRY_BACKOFF_SECONDS"', pull)
+                self.assertIn('-- docker pull "$BUILDKIT_IMAGE"', pull)
+                self.assertIn("docker image inspect", pull)
+                self.assertIn('grep -Fxq "$BUILDKIT_IMAGE"', pull)
+                self.assertLess(job.index(pull), job.index(setup))
+                self.assertIn("driver-opts: image=${{ env.BUILDKIT_IMAGE }}", setup)
+
     def test_new_inputs_are_optional_with_bounded_defaults(self) -> None:
         for path in (BUILD, PROMOTE):
             content = _read(path)
