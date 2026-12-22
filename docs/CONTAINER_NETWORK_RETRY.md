@@ -71,7 +71,7 @@ retried; everything else fails closed on that attempt.
 | Classification | Signatures (case-insensitive, examples) | Behavior |
 | --- | --- | --- |
 | `permanent` | `unauthorized`, `denied`, `401`, `403`, `forbidden`, `manifest unknown`, `name unknown`, `not found`, `invalid reference format` | Fail immediately; never retried. Wins over any transient signature in the same output. |
-| `transient` | `no route to host`, `network is unreachable`, `could not resolve host`, `temporary failure in name resolution`, `no such host`, `i/o timeout`, `TLS handshake timeout`, `context deadline exceeded`, `connection reset by peer`, `connection refused`, `unexpected EOF`, `502/503/504`, `429`/`toomanyrequests` | Warning annotation, backoff, retry up to `network_retry_attempts`. |
+| `transient` | `no route to host`, `network is unreachable`, `could not resolve host`, `temporary failure in name resolution`, `no such host`, `i/o timeout`, `net/http: timeout awaiting response headers`, `TLS handshake timeout`, `context deadline exceeded`, `connection reset by peer`, `connection refused`, `unexpected EOF`, `502/503/504`, `429`/`toomanyrequests` | Warning annotation, backoff, retry up to `network_retry_attempts`. |
 | `unclassified` | anything else | Fail immediately; an unknown failure is never masked by repetition. |
 | `transient_exhausted` | transient on every attempt | Fail with the command's exit code. |
 | `retry_disabled` | login failed and `network_retry_attempts` is `1` | Fail; the login-action failure is not swallowed. |
