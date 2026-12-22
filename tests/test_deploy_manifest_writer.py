@@ -97,15 +97,26 @@ class DeployManifestWriterTests(unittest.TestCase):
         first = write_manifest(self.config())
         original = first.last_successful_path.read_bytes()
 
-        with self.assertRaisesRegex(ValueError, "every service"):
-            write_manifest(
-                self.config(
-                    service_images={"api": "ghcr.io/example/api@sha256:" + "c" * 64},
-                    now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+        for mapping in (
+            {"api": "ghcr.io/example/api@sha256:" + "c" * 64},
+            {},
+        ):
+            with self.subTest(mapping=mapping), self.assertRaisesRegex(ValueError, "every service"):
+                write_manifest(
+                    self.config(
+                        service_images=mapping,
+                        now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+                    )
                 )
-            )
 
         self.assertEqual(original, first.last_successful_path.read_bytes())
+
+    def test_legacy_success_without_service_images_preserves_v1_writer_behavior(self) -> None:
+        result = write_manifest(self.config(service_images=None))
+
+        payload = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual("success", payload["status"])
+        self.assertEqual({}, payload["service_images"])
 
     def test_writer_cli_rejects_missing_service_and_preserves_last_good(self) -> None:
         mapping = {
@@ -132,6 +143,22 @@ class DeployManifestWriterTests(unittest.TestCase):
                 "--run-id", "next-run",
                 "--service-images-json", json.dumps({"api": mapping["api"]}),
             ])
+
+        self.assertEqual(original, last_successful.read_bytes())
+
+    def test_writer_cli_omission_preserves_legacy_contract_but_explicit_empty_fails(self) -> None:
+        args = [
+            "--deploy-path", str(self.deploy_path),
+            "--services-json", '["api"]',
+            "--status", "success",
+        ]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, writer_main(args))
+        last_successful = self.deploy_path / ".deploy-manifests" / "last-successful.json"
+        original = last_successful.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "every service"):
+            writer_main([*args, "--run-id", "next-run", "--service-images-json", "{}"])
 
         self.assertEqual(original, last_successful.read_bytes())
 

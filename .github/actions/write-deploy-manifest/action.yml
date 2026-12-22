@@ -37,9 +37,9 @@ inputs:
     required: false
     default: "[]"
   service_images_json:
-    description: JSON object mapping every successful service to its immutable repository digest; failure manifests may be partial
+    description: Optional JSON object mapping successful services to immutable repository digests; when omitted, preserve the v1 writer contract
     required: false
-    default: "{}"
+    default: ""
   images_json:
     description: JSON array of objects with image and digest keys
     required: false
@@ -104,13 +104,16 @@ runs:
           --status "$INPUT_STATUS"
           --environment "$INPUT_ENVIRONMENT"
           --services-json "$INPUT_SERVICES_JSON"
-          --service-images-json "$INPUT_SERVICE_IMAGES_JSON"
           --images-json "$INPUT_IMAGES_JSON"
           --healthchecks-json "$INPUT_HEALTHCHECKS_JSON"
           --migration-result "$INPUT_MIGRATION_RESULT"
           --optional-build-result "$INPUT_OPTIONAL_BUILD_RESULT"
           --retention "$INPUT_RETENTION"
         )
+
+        if [ -n "$INPUT_SERVICE_IMAGES_JSON" ]; then
+          args+=(--service-images-json "$INPUT_SERVICE_IMAGES_JSON")
+        fi
 
         if [ -n "$INPUT_REPOSITORY" ]; then
           args+=(--repository "$INPUT_REPOSITORY")

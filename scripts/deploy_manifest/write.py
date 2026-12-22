@@ -205,7 +205,11 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
             raise ValueError("service_images contains an invalid service")
         if not isinstance(digest, str) or not _REPO_DIGEST_RE.fullmatch(digest):
             raise ValueError("service_images requires pullable repository digests")
-    if config.status == "success" and set(service_images) != set(services):
+    if (
+        config.status == "success"
+        and config.service_images is not None
+        and set(service_images) != set(services)
+    ):
         raise ValueError("successful manifest requires an immutable image mapping for every service")
     healthchecks = _validate_healthchecks(config.healthchecks)
 
@@ -283,7 +287,9 @@ def _parse_json_list(name: str, raw: str) -> list[Any]:
     return value
 
 
-def _parse_service_images(raw: str) -> dict[str, str]:
+def _parse_service_images(raw: str | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
     try:
         value = json.loads(raw)
     except json.JSONDecodeError as exc:
@@ -310,7 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--actor", default=_environment_default("GITHUB_ACTOR"))
     parser.add_argument("--runner-name", default=_environment_default("RUNNER_NAME"))
     parser.add_argument("--services-json", default="[]")
-    parser.add_argument("--service-images-json", default="{}")
+    parser.add_argument("--service-images-json")
     parser.add_argument("--images-json", default="[]")
     parser.add_argument("--healthchecks-json", default="[]")
     parser.add_argument(
