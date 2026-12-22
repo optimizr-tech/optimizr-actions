@@ -36,6 +36,10 @@ inputs:
     description: JSON array of updated service names
     required: false
     default: "[]"
+  service_images_json:
+    description: JSON object mapping every successful service to its immutable repository digest; failure manifests may be partial
+    required: false
+    default: "{}"
   images_json:
     description: JSON array of objects with image and digest keys
     required: false
@@ -85,6 +89,7 @@ runs:
         INPUT_WORKFLOW: ${{ inputs.workflow }}
         INPUT_RUN_ID: ${{ inputs.run_id }}
         INPUT_SERVICES_JSON: ${{ inputs.services_json }}
+        INPUT_SERVICE_IMAGES_JSON: ${{ inputs.service_images_json }}
         INPUT_IMAGES_JSON: ${{ inputs.images_json }}
         INPUT_HEALTHCHECKS_JSON: ${{ inputs.healthchecks_json }}
         INPUT_MIGRATION_RESULT: ${{ inputs.migration_result }}
@@ -99,6 +104,7 @@ runs:
           --status "$INPUT_STATUS"
           --environment "$INPUT_ENVIRONMENT"
           --services-json "$INPUT_SERVICES_JSON"
+          --service-images-json "$INPUT_SERVICE_IMAGES_JSON"
           --images-json "$INPUT_IMAGES_JSON"
           --healthchecks-json "$INPUT_HEALTHCHECKS_JSON"
           --migration-result "$INPUT_MIGRATION_RESULT"

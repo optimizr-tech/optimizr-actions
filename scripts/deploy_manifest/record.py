@@ -276,7 +276,7 @@ def main(argv: list[str] | None = None) -> int:
         service_images = collect_service_images(
             deploy_path=args.deploy_path, compose_file=args.compose_file,
             compose_override_file=args.compose_override_file, services=services,
-            docker_mode=args.docker_mode, require_complete=False,
+            docker_mode=args.docker_mode, require_complete=args.status == "success",
         )
         result = write_manifest(
             ManifestConfig(

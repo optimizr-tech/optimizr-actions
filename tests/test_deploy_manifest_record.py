@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import redirect_stderr, redirect_stdout
+import io
 import json
 from pathlib import Path
 import tempfile
+from typing import Any
 import unittest
+from unittest.mock import patch
 
+from scripts.deploy_manifest import record as record_module
 from scripts.deploy_manifest.record import CollectionError, collect_service_images, collect_state
 from scripts.deploy_manifest.write import ManifestConfig, write_manifest
 
@@ -103,7 +108,8 @@ class DeployManifestRecordTests(unittest.TestCase):
                 collect_service_images(
                     deploy_path=root, compose_file="docker-compose.yml", services=["api"],
                     docker_mode="direct", require_complete=True,
-                    runner=lambda *_args, **_kwargs: Result(stdout="[]"))
+                    runner=lambda *_args, **_kwargs: Result(
+                        stdout='[{"Service":"worker","ID":"worker-container"}]'))
 
     def test_legacy_missing_repo_digests_does_not_block_mapping(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -205,6 +211,7 @@ class DeployManifestRecordTests(unittest.TestCase):
                     actor="bot",
                     runner_name="runner",
                     services=["api"],
+                    service_images={"api": "ghcr.io/example/api@sha256:" + "b" * 64},
                     images=[],
                     healthchecks=[],
                     migration_result="passed",
@@ -216,6 +223,92 @@ class DeployManifestRecordTests(unittest.TestCase):
             self.assertEqual("success", payload["status"])
             self.assertEqual("failed", payload["optional_build_result"])
             self.assertEqual("1.0", payload["schema_version"])
+
+    def test_success_cli_rejects_missing_service_without_replacing_last_good(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            deploy_path = Path(temporary)
+            (deploy_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            manifest_dir = deploy_path / ".deploy-manifests"
+            manifest_dir.mkdir()
+            last_good = manifest_dir / "last-successful.json"
+            original = b'{"status":"success","services":["api","missing"]}\n'
+            last_good.write_bytes(original)
+
+            image_id = "sha256:" + "d" * 64
+            digest = "ghcr.io/example/api@sha256:" + "e" * 64
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout='[{"Service":"api","ID":"api-container"}]')
+                if argv[-1] == "api-container":
+                    return Result(stdout=image_id)
+                if "image" in argv:
+                    return Result(stdout=json.dumps([digest]))
+                return Result()
+
+            def collect_with_fake_docker(**kwargs: Any) -> dict[str, str]:
+                return collect_service_images(**kwargs, runner=runner)
+
+            stderr = io.StringIO()
+            with (
+                patch.object(record_module, "collect_state", return_value=(
+                    ["api", "missing"], [], [])),
+                patch.object(record_module, "collect_service_images", side_effect=collect_with_fake_docker),
+                patch.object(record_module, "write_manifest") as writer,
+                redirect_stderr(stderr),
+            ):
+                result = record_module.main([
+                    "--deploy-path", str(deploy_path),
+                    "--compose-file", "docker-compose.yml",
+                    "--container-name", "",
+                    "--services", "api missing",
+                    "--docker-mode", "direct",
+                    "--status", "success",
+                ])
+
+            self.assertEqual(2, result)
+            self.assertIn("do not cover", stderr.getvalue())
+            writer.assert_not_called()
+            self.assertEqual(original, last_good.read_bytes())
+
+    def test_failure_cli_records_partial_service_mapping_for_diagnosis(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            deploy_path = Path(temporary)
+            (deploy_path / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            manifest_dir = deploy_path / ".deploy-manifests"
+            manifest_dir.mkdir()
+            last_good = manifest_dir / "last-successful.json"
+            original = b'{"status":"success","service_images":{"api":"last-good"}}\n'
+            last_good.write_bytes(original)
+            partial = {"api": "ghcr.io/example/api@sha256:" + "e" * 64}
+
+            def collect_partial(**kwargs: Any) -> dict[str, str]:
+                self.assertFalse(kwargs["require_complete"])
+                return partial
+
+            stdout = io.StringIO()
+            with (
+                patch.object(record_module, "collect_state", return_value=(
+                    ["api", "missing"], [], [])),
+                patch.object(record_module, "collect_service_images", side_effect=collect_partial),
+                redirect_stdout(stdout),
+            ):
+                result = record_module.main([
+                    "--deploy-path", str(deploy_path),
+                    "--compose-file", "docker-compose.yml",
+                    "--container-name", "",
+                    "--services", "api missing",
+                    "--docker-mode", "direct",
+                    "--status", "failure",
+                ])
+
+            self.assertEqual(0, result)
+            self.assertEqual(original, last_good.read_bytes())
+            manifest_line = next(line for line in stdout.getvalue().splitlines()
+                                 if line.startswith("manifest_path="))
+            failed_manifest = json.loads(Path(manifest_line.removeprefix("manifest_path=")).read_text())
+            self.assertEqual("failure", failed_manifest["status"])
+            self.assertEqual(partial, failed_manifest["service_images"])
 
 
 if __name__ == "__main__":

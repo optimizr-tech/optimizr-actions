@@ -46,6 +46,9 @@ A successful attempt also atomically replaces `last-successful.json`. A failed a
   "runner_name": "cdn-runner",
   "schema_version": "1.0",
   "services": ["api"],
+  "service_images": {
+    "api": "ghcr.io/optimizr-tech/optimizr-cdn-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
   "status": "success",
   "workflow": "Deploy"
 }
@@ -54,6 +57,9 @@ A successful attempt also atomically replaces `last-successful.json`. A failed a
 Allowed deployment statuses are `success` and `failure`. Healthcheck statuses are `passed`, `failed` and `skipped`. Migration and optional-build results are `passed`, `failed`, `skipped` and `not-reported`.
 
 Image digests must be `unknown` or a lowercase `sha256:<64 hex characters>` value.
+Every successful manifest must contain exactly one immutable `service_images`
+repository digest for each entry in `services`. Failed manifests may contain a
+partial service mapping for diagnosis and never replace `last-successful.json`.
 
 ## Prohibited data
 
@@ -68,6 +74,8 @@ Never record environment values, `.env` contents, passwords, tokens, cookies, au
     deploy_path: /opt/optimizr/optimizr-cdn
     status: success
     services_json: '["api"]'
+    service_images_json: >-
+      {"api":"ghcr.io/optimizr-tech/optimizr-cdn-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
     images_json: >-
       [{"image":"ghcr.io/optimizr-tech/optimizr-cdn-api","digest":"sha256:..."}]
     healthchecks_json: >-

@@ -36,6 +36,7 @@ class DeployManifestActionTests(unittest.TestCase):
             "workflow",
             "run_id",
             "services_json",
+            "service_images_json",
             "images_json",
             "healthchecks_json",
             "migration_result",
@@ -54,6 +55,7 @@ class DeployManifestActionTests(unittest.TestCase):
             if in_inputs and line.startswith("  ") and not line.startswith("    "):
                 actual_inputs.add(line.strip().removesuffix(":"))
         self.assertEqual(expected_inputs, actual_inputs)
+        self.assertIn("--service-images-json \"$INPUT_SERVICE_IMAGES_JSON\"", content)
         for prohibited in ("password", "secret", "token", "cookie", "authorization", "env_file"):
             self.assertNotIn(f"  {prohibited}:", content.lower())
 
