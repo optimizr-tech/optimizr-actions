@@ -34,3 +34,7 @@ commands should use only the supplied service-to-digest mapping. Keep the
 stateless allowlist limited to services whose migration/rollback behavior has
 been reviewed. Do not enable the opt-in until the caller supplies and tests all
 commands. Legacy inputs and workflow behavior remain unchanged.
+
+# Failure diagnostics
+
+`run_safe_sequence` writes a JSON diagnostic to stderr for each failed command attempt. It includes the phase, exit code, whether each stream contained output, and fixed signal labels recognized in each stream. Raw output, command text, environment values and manifest contents are never included. Unknown output is represented by stream presence only. Retry detection still uses the captured output internally. Guard and migration failures stop before rollout. Rollout and health failures retain the existing rollback behavior. Revert this change to restore the previous diagnostic behavior.

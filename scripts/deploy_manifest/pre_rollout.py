@@ -7,10 +7,35 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 from typing import Callable, Sequence
 
 _DIGEST = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
 _SHA = re.compile(r"^[0-9a-f]{40}$")
+
+# Only these fixed labels may reach logs. Never emit command or output text.
+_DIAGNOSTIC_SIGNALS = (
+    ("container_missing", "no such container"),
+    ("container_removing", "container is being removed"),
+    ("container_name_conflict", "container name already in use"),
+    ("permission_denied", "permission denied"),
+    ("disk_full", "no space left on device"),
+    ("connection_refused", "connection refused"),
+    ("timeout", "timed out"),
+    ("file_missing", "no such file or directory"),
+)
+
+
+def _report_failure(phase: str, result: subprocess.CompletedProcess) -> None:
+    def signals(output: str | None) -> list[str]:
+        lowered = (output or "").lower()
+        return [label for label, pattern in _DIAGNOSTIC_SIGNALS if pattern in lowered]
+
+    stdout, stderr = getattr(result, "stdout", None), getattr(result, "stderr", None)
+    diagnostic = {"phase": phase, "exit_code": result.returncode,
+                  "stdout_present": bool(stdout), "stderr_present": bool(stderr),
+                  "stdout_signals": signals(stdout), "stderr_signals": signals(stderr)}
+    print("safe rollout failure: " + json.dumps(diagnostic, sort_keys=True), file=sys.stderr)
 
 
 def validate_last_successful(path: Path, services: Sequence[str]) -> dict:
@@ -68,16 +93,19 @@ def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migra
     env = {**os.environ, "LAST_SUCCESSFUL_MANIFEST": str(manifest),
            "LAST_GOOD_SERVICE_IMAGES_JSON": json.dumps(payload["service_images"], sort_keys=True),
            "PRE_ROLLOUT_SERVICES": " ".join(services)}
-    def execute(command):
-        return run(["bash", "-euo", "pipefail", "-c", command], env=env,
-                   check=False, capture_output=True, text=True)
-    if execute(guard).returncode:
+    def execute(phase, command):
+        result = run(["bash", "-euo", "pipefail", "-c", command], env=env,
+                     check=False, capture_output=True, text=True, encoding="utf-8", errors="replace")
+        if result.returncode:
+            _report_failure(phase, result)
+        return result
+    if execute("guard", guard).returncode:
         raise RuntimeError("rollback compatibility guard failed before migration")
-    if execute(migration).returncode:
+    if execute("migration", migration).returncode:
         raise RuntimeError("pre-rollout migration failed before service rollout")
     result = None
     for attempt in range(3):
-        result = execute(rollout)
+        result = execute("rollout", rollout)
         if result.returncode == 0:
             break
         output = (getattr(result, "stdout", "") or "") + (getattr(result, "stderr", "") or "")
@@ -85,10 +113,10 @@ def run_safe_sequence(manifest: Path, services: Sequence[str], guard: str, migra
             break
     failure = result.returncode != 0
     if not failure:
-        failure = any(execute(check).returncode != 0 for check in health_checks)
+        failure = any(execute("health", check).returncode != 0 for check in health_checks)
     if not failure:
         return "passed"
-    recovered = execute(rollback).returncode == 0
+    recovered = execute("rollback", rollback).returncode == 0
     if recovered:
         raise RuntimeError("rollout or health failed; last-good digest rollback completed")
     raise RuntimeError("rollout or health failed; last-good rollback also failed; operator recovery required")
