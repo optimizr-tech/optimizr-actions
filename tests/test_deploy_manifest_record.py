@@ -42,6 +42,59 @@ class DeployManifestRecordTests(unittest.TestCase):
                 docker_mode="direct", runner=runner))
             self.assertTrue(any("image" in call and call[-1] == image_id for call in calls))
 
+    def test_collects_service_mapping_from_compose_ndjson(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_ids = {"api-container": "sha256:" + "a" * 64,
+                         "worker-container": "sha256:" + "b" * 64}
+            digests = {service: f"ghcr.io/example/{service}@sha256:{value * 64}"
+                       for service, value in (("api", "c"), ("worker", "d"))}
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=(
+                        '{"Service":"api","ID":"api-container"}\n'
+                        '{"Service":"worker","ID":"worker-container"}\n'
+                    ))
+                if argv[-1] in image_ids:
+                    return Result(stdout=image_ids[argv[-1]])
+                if "image" in argv:
+                    return Result(stdout=json.dumps([digests["api" if argv[-1] == image_ids["api-container"] else "worker"]]))
+                return Result()
+
+            self.assertEqual({"api": digests["api"], "worker": digests["worker"]}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api", "worker"],
+                docker_mode="direct", require_complete=True, runner=runner))
+
+    def test_invalid_compose_listings_fail_before_inspection(self) -> None:
+        invalid_outputs = {
+            "empty output": "",
+            "empty array": "[]",
+            "invalid NDJSON line": '{"Service":"api","ID":"container"}\nnot-json\n',
+            "non-object NDJSON row": '{"Service":"api","ID":"container"}\n[]\n',
+            "missing service": '[{"ID":"container"}]',
+            "duplicate service": (
+                '[{"Service":"api","ID":"container-one"},'
+                '{"Service":"api","ID":"container-two"}]'
+            ),
+        }
+        for label, output in invalid_outputs.items():
+            with self.subTest(label=label), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+                calls: list[list[str]] = []
+
+                def runner(argv: list[str], *, cwd: Path) -> Result:
+                    calls.append(argv)
+                    return Result(stdout=output)
+
+                with self.assertRaises(CollectionError):
+                    collect_service_images(
+                        deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                        docker_mode="direct", runner=runner)
+                self.assertEqual(1, len(calls), "invalid listing must fail before container/image inspection")
+
     def test_service_mapping_requires_complete_digest_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -73,10 +126,15 @@ class DeployManifestRecordTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout='[{"Service":"worker","ID":"worker-container"}]')
+                raise AssertionError("unrequested service must not be inspected")
+
             self.assertEqual({}, collect_service_images(
                 deploy_path=root, compose_file="docker-compose.yml", services=["api", "admin"],
                 docker_mode="direct", require_complete=False,
-                runner=lambda *_args, **_kwargs: Result(stdout="[]")))
+                runner=runner))
 
     def test_collects_state_with_fixed_docker_argv(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
