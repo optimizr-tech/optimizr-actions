@@ -36,7 +36,10 @@ multi-platform BuildKit image through the retry wrapper and checks that the
 local RepoDigests entry matches the immutable reference. It creates a uniquely
 named `docker-container` builder from that digest, then calls
 `setup-buildx-action` with the same name and image. Buildx CLI is pinned to
-`v0.31.0` for both steps.
+`v0.31.0` for both steps. Neither setup step changes the runner's global
+current builder, and `docker/build-push-action` receives the named builder
+explicitly. Matrix jobs that share a runner HOME therefore select their own
+builder even when they overlap.
 
 The pinned `setup-buildx-action` SHA `f87e5991` bundles
 `@docker/actions-toolkit` `0.100.0` according to its `yarn.lock`. Its source

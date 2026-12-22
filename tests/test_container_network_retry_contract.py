@@ -44,6 +44,7 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
         create = _step(job, "Create named Buildx builder from local image")
         setup = _step(job, "Use precreated Buildx builder")
         cleanup = _step(job, "Remove named Buildx builder")
+        build = _step(job, "Build image")
 
         self.assertIn(f"BUILDKIT_IMAGE: {expected_image}", job)
         self.assertIn(
@@ -66,9 +67,11 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
         self.assertIn('--name "$BUILDKIT_BUILDER_NAME"', create)
         self.assertIn('--driver docker-container', create)
         self.assertIn('--driver-opt "image=$BUILDKIT_IMAGE"', create)
+        self.assertNotIn("--use", create)
         self.assertIn('name: ${{ env.BUILDKIT_BUILDER_NAME }}', setup)
         self.assertIn("driver: docker-container", setup)
         self.assertIn("version: v0.31.0", setup)
+        self.assertIn("use: false", setup)
         self.assertIn("cleanup: false", setup)
         self.assertNotIn("endpoint:", setup)
         self.assertIn("if: always()", cleanup)
@@ -78,6 +81,8 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
         self.assertLess(job.index(create), job.index(setup))
         self.assertLess(job.index(setup), job.index(cleanup))
         self.assertIn("driver-opts: image=${{ env.BUILDKIT_IMAGE }}", setup)
+        self.assertIn("builder: ${{ env.BUILDKIT_BUILDER_NAME }}", build)
+        self.assertLess(job.index(setup), job.index(build))
 
     def test_promotion_uses_the_docker_driver_without_buildkit_bootstrap(self) -> None:
         content = _read(BUILD)

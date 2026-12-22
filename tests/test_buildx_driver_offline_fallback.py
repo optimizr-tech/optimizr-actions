@@ -6,6 +6,7 @@ import http.server
 import json
 import os
 import shutil
+import socket
 import socketserver
 import subprocess
 import tempfile
@@ -30,6 +31,8 @@ class BuildxDriverOfflineFallbackTests(unittest.TestCase):
         ).stdout
         if "v0.31.0" not in version:
             self.skipTest(f"this integration contract is pinned to Buildx v0.31.0, found {version.strip()}")
+        if not hasattr(socket, "AF_UNIX") or not hasattr(socketserver, "UnixStreamServer"):
+            self.skipTest("this Buildx driver integration contract requires Unix-domain socket support")
 
         calls: list[tuple[str, str]] = []
 
