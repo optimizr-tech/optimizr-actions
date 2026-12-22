@@ -33,9 +33,20 @@ Covered operations:
 
 The build and promotion jobs in `_container-build-publish.yml` pre-pull their
 pinned multi-platform BuildKit image through the retry wrapper and check that
-the local RepoDigests entry matches the immutable reference before Buildx
-starts. The Buildx action receives that same digest, so bootstrap does not fall
-back to the mutable Docker Hub `buildx-stable-1` tag.
+the local RepoDigests entry matches the immutable reference. They then create
+a uniquely named `docker-container` builder from that local digest before
+calling `setup-buildx-action` with the same name and image. At the pinned action
+SHA, the supplied source review shows that the action checks whether the named
+builder exists and only calls `Docker.pull(image)` when it does not exist and
+no endpoint was supplied. The precreated builder therefore bypasses the
+action's second pull while the action still installs Buildx CLI for runners
+that do not already have it. Both steps set `cleanup: false`; an unconditional
+final step removes the uniquely named builder.
+
+The BuildKit image is immutable, so bootstrap does not fall back to the
+mutable Docker Hub `buildx-stable-1` tag. The create/inspect/remove sequence
+was also exercised with Docker 29.9.2 and Buildx v0.31.0 using the cached
+digest in this environment.
 
 Promotion itself only manipulates registry manifests: a local
 `imagetools create --dry-run` succeeded with the Docker driver and needs no BuildKit
@@ -45,11 +56,12 @@ their Buildx CLI is preinstalled. This preserves existing runner support while
 the pinned pre-pull makes its builder bootstrap retryable. The persistent
 per-runner builder and trust-profile proposal remains separate in issue #344.
 
-The repository has four `setup-buildx-action` uses in three reusable workflows:
-two in `_container-build-publish.yml` (build and promotion), one in
+The repository has six `setup-buildx-action` uses in three reusable workflows:
+four in `_container-build-publish.yml` (CLI bootstrap and named builder for
+build and promotion), one in
 `_container-candidate-promote.yml`, and one conditional setup in
-`_docker-compose-validate.yml`. Only the two publisher setup steps are changed
-here. The candidate revalidation and Compose validation workflows remain
+`_docker-compose-validate.yml`. Only the publisher jobs are changed here. The
+candidate revalidation and Compose validation workflows remain
 unchanged because their runner contracts and triggering failure were not part
 of this fix.
 

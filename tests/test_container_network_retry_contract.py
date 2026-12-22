@@ -38,14 +38,24 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
         expected_image = (
             "moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c"
         )
-        for start, end in (("  build:", "  aggregate_policy:"), ("  promote:", "  aggregate:")):
+        for start, end, suffix in (
+            ("  build:", "  aggregate_policy:", "build"),
+            ("  promote:", "  aggregate:", "promote"),
+        ):
             job = content[content.index(start):content.index(end, content.index(start))]
             with self.subTest(job=start.strip()):
+                cli = _step(job, "Install Buildx CLI without container pull")
                 self.assertIn("Pull and verify pinned BuildKit image", job)
                 pull = _step(job, "Pull and verify pinned BuildKit image")
-                setup = _step(job, "Set up Buildx")
+                create = _step(job, "Create named Buildx builder from local image")
+                setup = _step(job, "Use precreated Buildx builder")
+                cleanup = _step(job, "Remove named Buildx builder")
 
                 self.assertIn(f"BUILDKIT_IMAGE: {expected_image}", job)
+                self.assertIn("BUILDKIT_BUILDER_NAME: optimizr-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.service.name }}-" + suffix, job)
+                self.assertIn("driver: docker", cli)
+                self.assertIn("name: default", cli)
+                self.assertIn("cleanup: false", cli)
                 self.assertIn('python3 "$RETRY_NETWORK"', pull)
                 self.assertIn('--label "docker pull pinned BuildKit image"', pull)
                 self.assertIn('--attempts "$NETWORK_RETRY_ATTEMPTS"', pull)
@@ -53,8 +63,41 @@ class ContainerNetworkRetryContractTests(unittest.TestCase):
                 self.assertIn('-- docker pull "$BUILDKIT_IMAGE"', pull)
                 self.assertIn("docker image inspect", pull)
                 self.assertIn('grep -Fxq "$BUILDKIT_IMAGE"', pull)
-                self.assertLess(job.index(pull), job.index(setup))
+                self.assertIn("docker buildx create \\", create)
+                self.assertIn('--name "$BUILDKIT_BUILDER_NAME"', create)
+                self.assertIn('--driver docker-container', create)
+                self.assertIn('--driver-opt "image=$BUILDKIT_IMAGE"', create)
+                self.assertIn('name: ${{ env.BUILDKIT_BUILDER_NAME }}', setup)
+                self.assertIn("driver: docker-container", setup)
+                self.assertIn("cleanup: false", setup)
+                self.assertIn("if: always()", cleanup)
+                self.assertIn('docker buildx rm "$BUILDKIT_BUILDER_NAME"', cleanup)
+                self.assertLess(job.index(cli), job.index(pull))
+                self.assertLess(job.index(pull), job.index(create))
+                self.assertLess(job.index(create), job.index(setup))
+                self.assertLess(job.index(setup), job.index(cleanup))
                 self.assertIn("driver-opts: image=${{ env.BUILDKIT_IMAGE }}", setup)
+
+    def test_precreated_builder_skips_second_pull_when_registry_goes_offline(self) -> None:
+        for phase in ("build", "promotion"):
+            with self.subTest(phase=phase):
+                registry_online = True
+                builder_exists = False
+                pull_count = 0
+
+                def docker_pull() -> None:
+                    nonlocal pull_count
+                    if not registry_online:
+                        raise RuntimeError("Docker Hub is unavailable")
+                    pull_count += 1
+
+                docker_pull()  # Retry-wrapped pinned image prefetch.
+                builder_exists = True  # Buildx create uses only the cached digest.
+                registry_online = False
+                if not builder_exists:  # Pinned action's builderExists pull branch.
+                    docker_pull()
+
+                self.assertEqual(1, pull_count)
 
     def test_new_inputs_are_optional_with_bounded_defaults(self) -> None:
         for path in (BUILD, PROMOTE):
