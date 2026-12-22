@@ -31,43 +31,49 @@ Covered operations:
 | `_container-candidate-promote.yml` | `docker/login-action`, candidate `imagetools inspect` (index, SBOM, provenance), `docker pull` of the candidate digest, `imagetools create` promotion |
 | `resolve-image-manifest` | `docker pull` of every Compose service image |
 
-The build and promotion jobs in `_container-build-publish.yml` pre-pull their
-pinned multi-platform BuildKit image through the retry wrapper and check that
-the local RepoDigests entry matches the immutable reference. They then create
-a uniquely named `docker-container` builder from that local digest before
-calling `setup-buildx-action` with the same name and image. At the pinned action
-SHA, the bundled `@docker/actions-toolkit` version is `0.100.0` (from the
-action's `yarn.lock`). The source at that SHA checks whether the named builder
-exists and only calls `Docker.pull(image)` when it does not exist and no
-endpoint was supplied. The precreated builder therefore bypasses the action's
-second pull while the action still installs Buildx CLI for runners that do not
-already have it. Both steps set `cleanup: false`; an unconditional final step
-removes the uniquely named builder. The source and bundled version are recorded
-at [`docker/setup-buildx-action` SHA `f87e5991`](https://github.com/docker/setup-buildx-action/blob/f87e5991a6d7451dcb8d9637bfbc97413f497069/src/main.ts)
-and its [`yarn.lock`](https://github.com/docker/setup-buildx-action/blob/f87e5991a6d7451dcb8d9637bfbc97413f497069/yarn.lock).
+The build job in `_container-build-publish.yml` pre-pulls its pinned
+multi-platform BuildKit image through the retry wrapper and checks that the
+local RepoDigests entry matches the immutable reference. It creates a uniquely
+named `docker-container` builder from that digest, then calls
+`setup-buildx-action` with the same name and image. Buildx CLI is pinned to
+`v0.31.0` for both steps.
 
-The BuildKit image is immutable, so bootstrap does not fall back to the
-mutable Docker Hub `buildx-stable-1` tag. The create/inspect/remove sequence
-was also exercised with Docker 29.9.2 and Buildx v0.31.0 using the cached
-digest in this environment.
+The pinned `setup-buildx-action` SHA `f87e5991` bundles
+`@docker/actions-toolkit` `0.100.0` according to its `yarn.lock`. Its source
+checks whether the named builder exists and only calls `Docker.pull(image)` if
+it does not exist and no endpoint was supplied. The precreated builder skips
+that action-level pull. Buildx v0.31.0's `docker-container` driver still calls
+Docker Engine `ImagePull` when creating a builder; if that request fails, it
+checks the local image and continues when the pinned image digest is present.
+The retry-wrapped pre-pull supplies that local image. The source references are
+[`setup-buildx-action/src/main.ts`](https://github.com/docker/setup-buildx-action/blob/f87e5991a6d7451dcb8d9637bfbc97413f497069/src/main.ts),
+its [`yarn.lock`](https://github.com/docker/setup-buildx-action/blob/f87e5991a6d7451dcb8d9637bfbc97413f497069/yarn.lock),
+and [`buildx v0.31.0/driver/docker-container/driver.go`](https://github.com/docker/buildx/blob/v0.31.0/driver/docker-container/driver.go).
 
-The offline contract test models the pinned action's `builderExists` branch:
-after the retry-wrapped pre-pull succeeds, the simulated registry becomes
-unavailable; because the named builder already exists, the action path does
-not request a second pull. Static assertions tie that condition to both
-publisher jobs' precreated builder name and confirm they omit `endpoint`.
+The promotion job only creates registry manifests, so it sets up the same
+pinned Buildx CLI with the built-in `docker` driver. It does not pull or start
+a BuildKit container. This keeps support for caller-provided runners that do
+not have Buildx preinstalled. The persistent per-runner builder and
+trust-profile proposal remains separate in issue #344.
 
-Promotion itself only manipulates registry manifests: a local
-`imagetools create --dry-run` succeeded with the Docker driver and needs no BuildKit
-container. The workflow keeps `setup-buildx-action` in promotion because
-`runner_json` accepts caller-provided runners and there is no contract that
-their Buildx CLI is preinstalled. This preserves existing runner support while
-the pinned pre-pull makes its builder bootstrap retryable. The persistent
-per-runner builder and trust-profile proposal remains separate in issue #344.
+The driver failure path is covered by
+`tests/test_buildx_driver_offline_fallback.py`, which executes the actual
+Buildx v0.31.0 CLI against a fake Docker Engine API on a Unix socket. The API
+returns 503 for `ImagePull`, reports the pinned digest in `ImageInspect`, then
+rejects container creation intentionally. Buildx logs show it selects the
+local image and proceeds to container creation. This avoids both the shared
+daemon and a real registry; it verifies the driver's fallback, not the network
+behavior of a hosted or self-hosted runner.
 
-The repository has six `setup-buildx-action` uses in three reusable workflows:
-four in `_container-build-publish.yml` (CLI bootstrap and named builder for
-build and promotion), one in
+The offline action contract test models the pinned action's `builderExists`
+branch. Static workflow assertions tie that condition to the build job's
+precreated builder name and confirm it omits `endpoint`; the driver integration
+test separately exercises Buildx's `ImagePull` failure and local-image
+fallback.
+
+The repository has five `setup-buildx-action` uses in three reusable workflows:
+three in `_container-build-publish.yml` (CLI bootstrap and named builder for
+build, plus CLI setup for promotion), one in
 `_container-candidate-promote.yml`, and one conditional setup in
 `_docker-compose-validate.yml`. Only the publisher jobs are changed here. The
 candidate revalidation and Compose validation workflows remain
