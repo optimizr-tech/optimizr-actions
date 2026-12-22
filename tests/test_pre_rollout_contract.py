@@ -9,8 +9,10 @@ from scripts.deploy_manifest.pre_rollout import run_guard_and_migration, run_saf
 
 
 class Result:
-    def __init__(self, code=0):
+    def __init__(self, code=0, stdout="", stderr=""):
         self.returncode = code
+        self.stdout = stdout
+        self.stderr = stderr
 
 
 class PreRolloutTests(unittest.TestCase):
@@ -194,6 +196,25 @@ class PreRolloutTests(unittest.TestCase):
                 run_safe_sequence(self.manifest(Path(tmp)), ["api", "storefront", "admin"],
                     'guard "$LAST_SUCCESSFUL_MANIFEST"', 'migration "$PRE_ROLLOUT_SERVICES"',
                     "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+
+    def test_failure_messages_do_not_expose_command_stderr(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            diagnostic = "private diagnostic payload"
+
+            def run(args, **kwargs):
+                command = args[-1]
+                if command == "rollout" or command.startswith("rollback "):
+                    return Result(1, stderr=diagnostic)
+                return Result()
+
+            with self.assertRaises(RuntimeError) as raised:
+                run_safe_sequence(
+                    self.manifest(Path(tmp)), ["api", "storefront", "admin"],
+                    'guard "$LAST_SUCCESSFUL_MANIFEST"',
+                    'migration "$PRE_ROLLOUT_SERVICES"',
+                    "rollout", "health", "rollback $LAST_GOOD_SERVICE_IMAGES_JSON", run)
+
+            self.assertNotIn(diagnostic, str(raised.exception))
 
 
 if __name__ == "__main__":

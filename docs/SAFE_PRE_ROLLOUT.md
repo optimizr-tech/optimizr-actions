@@ -24,6 +24,11 @@ rollback fails, the error explicitly requires operator recovery. The guard
 must reject any last-good image without post-0064 revocation support. There is
 no fallback to a pre-0064 image.
 
+Captured subprocess output is used only to recognize a small set of transient
+container-conflict messages for bounded retry. Raw stdout/stderr is not
+returned or printed by `run_safe_sequence`; failure messages remain generic so
+command diagnostics cannot leak through the pre-rollout CLI.
+
 For an existing deployment without a compatible manifest, the owner must
 bootstrap from the separately verified last-good release `b2bcbb6f` and
 attest its schema and revocation-aware capability before enabling this mode.

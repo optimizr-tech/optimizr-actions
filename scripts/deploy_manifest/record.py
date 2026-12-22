@@ -72,6 +72,49 @@ def _split_services(raw: str) -> list[str]:
     return list(dict.fromkeys(services))
 
 
+def _parse_compose_ps_output(raw: str) -> list[dict[str, Any]]:
+    """Accept Compose's JSON array and newline-delimited JSON output forms."""
+    if not raw.strip():
+        raise CollectionError("Compose container listing is empty")
+
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError:
+        rows: list[Any] = []
+        for line_number, line in enumerate(raw.splitlines(), start=1):
+            if not line.strip():
+                raise CollectionError(
+                    f"Compose container listing has an empty JSON line at {line_number}"
+                )
+            try:
+                rows.append(json.loads(line))
+            except json.JSONDecodeError as exc:
+                raise CollectionError(
+                    f"Compose container listing has invalid JSON on line {line_number}"
+                ) from exc
+    else:
+        if isinstance(parsed, list):
+            rows = parsed
+        elif isinstance(parsed, dict):
+            # A one-record NDJSON response is also valid JSON by itself.
+            rows = [parsed]
+        else:
+            raise CollectionError("Compose container listing must contain JSON objects")
+
+    if not rows:
+        raise CollectionError("Compose container listing is empty")
+
+    objects: list[dict[str, Any]] = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise CollectionError("Compose container entry is invalid")
+        service = row.get("Service")
+        if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
+            raise CollectionError("Compose container entry has no valid service")
+        objects.append(row)
+    return objects
+
+
 def collect_state(
     *,
     deploy_path: Path,
@@ -155,23 +198,36 @@ def collect_service_images(
     listing = runner([*compose, "ps", "--all", "--format", "json"], cwd=root)
     if listing.returncode != 0:
         raise CollectionError("unable to list Compose containers for service image mapping")
-    try:
-        rows = json.loads(listing.stdout)
-    except json.JSONDecodeError as exc:
-        raise CollectionError("Compose container listing is invalid JSON") from exc
-    if not isinstance(rows, list):
-        raise CollectionError("Compose container listing must be an array")
+    rows = _parse_compose_ps_output(listing.stdout)
     wanted = set(services)
     found: dict[str, str] = {}
+    found_image_ids: dict[str, str] = {}
     for row in rows:
-        if not isinstance(row, dict):
-            raise CollectionError("Compose container entry is invalid")
         service, container = row.get("Service"), row.get("ID")
-        if service not in wanted or not isinstance(container, str) or not _CONTAINER_RE.fullmatch(container):
+        # Compose's --all output includes stopped and one-off containers from
+        # unrelated services. They are outside this recorder's requested set.
+        if service not in wanted:
             continue
-        inspected = runner([*prefix, "inspect", "--format", "{{.Image}}", container], cwd=root)
-        image_id = inspected.stdout.strip()
-        if inspected.returncode != 0 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        if not isinstance(container, str) or not _CONTAINER_RE.fullmatch(container):
+            raise CollectionError(f"service {service} has no valid Compose container ID")
+        inspected = runner(
+            [
+                *prefix,
+                "inspect",
+                "--format",
+                '{{.Image}}|{{index .Config.Labels "com.docker.compose.oneoff"}}',
+                container,
+            ],
+            cwd=root,
+        )
+        if inspected.returncode != 0:
+            raise CollectionError(f"service {service} container metadata is unavailable")
+        image_id, separator, oneoff = inspected.stdout.strip().partition("|")
+        if not separator:
+            raise CollectionError(f"service {service} container metadata is invalid")
+        if oneoff.strip().lower() in {"true", "1"}:
+            continue
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
             raise CollectionError(f"service {service} has no immutable running image ID")
         result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id], cwd=root)
         try:
@@ -179,14 +235,21 @@ def collect_service_images(
         except json.JSONDecodeError as exc:
             raise CollectionError(f"service {service} image digest metadata is invalid") from exc
         if result.returncode != 0 or not isinstance(repo_digests, list):
+            if require_complete:
+                raise CollectionError(f"service {service} has no repository digest metadata")
             continue
         digest = next((item for item in repo_digests
                        if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", item)), None)
         if digest is None:
+            if require_complete:
+                raise CollectionError(f"service {service} has no repository digest metadata")
             continue
+        if service in found and found_image_ids[service] != image_id:
+            raise CollectionError(f"service {service} has divergent running image IDs")
         if service in found and found[service] != digest:
-            raise CollectionError(f"service {service} has inconsistent running image IDs")
+            raise CollectionError(f"service {service} has divergent repository digests")
         found[service] = digest
+        found_image_ids[service] = image_id
     if require_complete and set(found) != wanted:
         raise CollectionError("running Compose services do not cover the requested manifest set")
     return found
@@ -234,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         service_images = collect_service_images(
             deploy_path=args.deploy_path, compose_file=args.compose_file,
             compose_override_file=args.compose_override_file, services=services,
-            docker_mode=args.docker_mode, require_complete=False,
+            docker_mode=args.docker_mode, require_complete=args.status == "success",
         )
         result = write_manifest(
             ManifestConfig(

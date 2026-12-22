@@ -36,6 +36,10 @@ inputs:
     description: JSON array of updated service names
     required: false
     default: "[]"
+  service_images_json:
+    description: Optional JSON object mapping successful services to immutable repository digests; when omitted, preserve the v1 writer contract
+    required: false
+    default: ""
   images_json:
     description: JSON array of objects with image and digest keys
     required: false
@@ -85,6 +89,7 @@ runs:
         INPUT_WORKFLOW: ${{ inputs.workflow }}
         INPUT_RUN_ID: ${{ inputs.run_id }}
         INPUT_SERVICES_JSON: ${{ inputs.services_json }}
+        INPUT_SERVICE_IMAGES_JSON: ${{ inputs.service_images_json }}
         INPUT_IMAGES_JSON: ${{ inputs.images_json }}
         INPUT_HEALTHCHECKS_JSON: ${{ inputs.healthchecks_json }}
         INPUT_MIGRATION_RESULT: ${{ inputs.migration_result }}
@@ -105,6 +110,10 @@ runs:
           --optional-build-result "$INPUT_OPTIONAL_BUILD_RESULT"
           --retention "$INPUT_RETENTION"
         )
+
+        if [ -n "$INPUT_SERVICE_IMAGES_JSON" ]; then
+          args+=(--service-images-json "$INPUT_SERVICE_IMAGES_JSON")
+        fi
 
         if [ -n "$INPUT_REPOSITORY" ]; then
           args+=(--repository "$INPUT_REPOSITORY")

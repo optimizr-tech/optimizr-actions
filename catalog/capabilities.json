@@ -1094,6 +1094,7 @@
         "retention": "",
         "rollback_of": "",
         "run_id": "",
+        "service_images_json": "",
         "services_json": "",
         "status": "",
         "workflow": ""
@@ -1113,7 +1114,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "c0761276a12f032eb402d47f36671857606b16df13e41d02be671d550a4e1384",
+      "source_sha256": "13fec972c44104e1726dd5fcfcec02f1ed105adcc4b1e558abe8b4bb485bc6d0",
       "trust_boundary": "trusted-push"
     },
     {

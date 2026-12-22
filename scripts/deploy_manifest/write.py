@@ -205,6 +205,12 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
             raise ValueError("service_images contains an invalid service")
         if not isinstance(digest, str) or not _REPO_DIGEST_RE.fullmatch(digest):
             raise ValueError("service_images requires pullable repository digests")
+    if (
+        config.status == "success"
+        and config.service_images is not None
+        and set(service_images) != set(services)
+    ):
+        raise ValueError("successful manifest requires an immutable image mapping for every service")
     healthchecks = _validate_healthchecks(config.healthchecks)
 
     now = config.now or dt.datetime.now(dt.timezone.utc)
@@ -281,6 +287,18 @@ def _parse_json_list(name: str, raw: str) -> list[Any]:
     return value
 
 
+def _parse_service_images(raw: str | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("service_images_json must be valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("service_images_json must be a JSON object")
+    return value
+
+
 def _environment_default(name: str, fallback: str = "unknown") -> str:
     return os.environ.get(name) or fallback
 
@@ -298,6 +316,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--actor", default=_environment_default("GITHUB_ACTOR"))
     parser.add_argument("--runner-name", default=_environment_default("RUNNER_NAME"))
     parser.add_argument("--services-json", default="[]")
+    parser.add_argument("--service-images-json")
     parser.add_argument("--images-json", default="[]")
     parser.add_argument("--healthchecks-json", default="[]")
     parser.add_argument(
@@ -326,6 +345,7 @@ def main(argv: list[str] | None = None) -> int:
         actor=args.actor,
         runner_name=args.runner_name,
         services=_parse_json_list("services_json", args.services_json),
+        service_images=_parse_service_images(args.service_images_json),
         images=_parse_json_list("images_json", args.images_json),
         healthchecks=_parse_json_list("healthchecks_json", args.healthchecks_json),
         migration_result=args.migration_result,

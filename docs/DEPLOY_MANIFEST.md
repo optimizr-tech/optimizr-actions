@@ -46,6 +46,9 @@ A successful attempt also atomically replaces `last-successful.json`. A failed a
   "runner_name": "cdn-runner",
   "schema_version": "1.0",
   "services": ["api"],
+  "service_images": {
+    "api": "ghcr.io/optimizr-tech/optimizr-cdn-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+  },
   "status": "success",
   "workflow": "Deploy"
 }
@@ -54,6 +57,18 @@ A successful attempt also atomically replaces `last-successful.json`. A failed a
 Allowed deployment statuses are `success` and `failure`. Healthcheck statuses are `passed`, `failed` and `skipped`. Migration and optional-build results are `passed`, `failed`, `skipped` and `not-reported`.
 
 Image digests must be `unknown` or a lowercase `sha256:<64 hex characters>` value.
+The `record-deploy-manifest` recorder requires exactly one immutable
+`service_images` repository digest for every service before it writes a
+successful manifest. The standalone writer validates the same completeness
+rule when `service_images_json` is supplied; an omitted input preserves its
+existing v1 contract for legacy callers. Explicit `{}` is supplied data, so it
+fails for a non-empty successful service list. Failed manifests may contain a
+partial service mapping for diagnosis and never replace `last-successful.json`.
+When collecting the mapping, the recorder ignores `docker compose run` one-off
+containers and containers belonging to services outside the requested set.
+Multiple regular containers for one requested service are accepted only when
+they resolve to the same immutable image ID and repository digest; divergent
+replicas fail the success capture.
 
 ## Prohibited data
 
@@ -68,6 +83,9 @@ Never record environment values, `.env` contents, passwords, tokens, cookies, au
     deploy_path: /opt/optimizr/optimizr-cdn
     status: success
     services_json: '["api"]'
+    # Optional for v1 compatibility; if supplied, it must map every service.
+    service_images_json: >-
+      {"api":"ghcr.io/optimizr-tech/optimizr-cdn-api@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"}
     images_json: >-
       [{"image":"ghcr.io/optimizr-tech/optimizr-cdn-api","digest":"sha256:..."}]
     healthchecks_json: >-
