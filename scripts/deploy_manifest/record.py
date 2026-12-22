@@ -104,7 +104,6 @@ def _parse_compose_ps_output(raw: str) -> list[dict[str, Any]]:
     if not rows:
         raise CollectionError("Compose container listing is empty")
 
-    seen_services: set[str] = set()
     objects: list[dict[str, Any]] = []
     for row in rows:
         if not isinstance(row, dict):
@@ -112,9 +111,6 @@ def _parse_compose_ps_output(raw: str) -> list[dict[str, Any]]:
         service = row.get("Service")
         if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
             raise CollectionError("Compose container entry has no valid service")
-        if service in seen_services:
-            raise CollectionError(f"Compose container listing duplicates service {service}")
-        seen_services.add(service)
         objects.append(row)
     return objects
 
@@ -205,15 +201,33 @@ def collect_service_images(
     rows = _parse_compose_ps_output(listing.stdout)
     wanted = set(services)
     found: dict[str, str] = {}
+    found_image_ids: dict[str, str] = {}
     for row in rows:
         service, container = row.get("Service"), row.get("ID")
+        # Compose's --all output includes stopped and one-off containers from
+        # unrelated services. They are outside this recorder's requested set.
         if service not in wanted:
             continue
         if not isinstance(container, str) or not _CONTAINER_RE.fullmatch(container):
             raise CollectionError(f"service {service} has no valid Compose container ID")
-        inspected = runner([*prefix, "inspect", "--format", "{{.Image}}", container], cwd=root)
-        image_id = inspected.stdout.strip()
-        if inspected.returncode != 0 or not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
+        inspected = runner(
+            [
+                *prefix,
+                "inspect",
+                "--format",
+                '{{.Image}}|{{index .Config.Labels "com.docker.compose.oneoff"}}',
+                container,
+            ],
+            cwd=root,
+        )
+        if inspected.returncode != 0:
+            raise CollectionError(f"service {service} container metadata is unavailable")
+        image_id, separator, oneoff = inspected.stdout.strip().partition("|")
+        if not separator:
+            raise CollectionError(f"service {service} container metadata is invalid")
+        if oneoff.strip().lower() in {"true", "1"}:
+            continue
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
             raise CollectionError(f"service {service} has no immutable running image ID")
         result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id], cwd=root)
         try:
@@ -221,14 +235,21 @@ def collect_service_images(
         except json.JSONDecodeError as exc:
             raise CollectionError(f"service {service} image digest metadata is invalid") from exc
         if result.returncode != 0 or not isinstance(repo_digests, list):
+            if require_complete:
+                raise CollectionError(f"service {service} has no repository digest metadata")
             continue
         digest = next((item for item in repo_digests
                        if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", item)), None)
         if digest is None:
+            if require_complete:
+                raise CollectionError(f"service {service} has no repository digest metadata")
             continue
+        if service in found and found_image_ids[service] != image_id:
+            raise CollectionError(f"service {service} has divergent running image IDs")
         if service in found and found[service] != digest:
-            raise CollectionError(f"service {service} has inconsistent running image IDs")
+            raise CollectionError(f"service {service} has divergent repository digests")
         found[service] = digest
+        found_image_ids[service] = image_id
     if require_complete and set(found) != wanted:
         raise CollectionError("running Compose services do not cover the requested manifest set")
     return found

@@ -37,7 +37,7 @@ class DeployManifestRecordTests(unittest.TestCase):
                 if "ps" in argv:
                     return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
                 if argv[-1] == "cid123":
-                    return Result(stdout=image_id)
+                    return Result(stdout=f"{image_id}|False")
                 if "image" in argv:
                     self.assertEqual(image_id, argv[-1])
                     return Result(stdout=json.dumps([digest]))
@@ -63,7 +63,7 @@ class DeployManifestRecordTests(unittest.TestCase):
                         '{"Service":"worker","ID":"worker-container"}\n'
                     ))
                 if argv[-1] in image_ids:
-                    return Result(stdout=image_ids[argv[-1]])
+                    return Result(stdout=f"{image_ids[argv[-1]]}|False")
                 if "image" in argv:
                     return Result(stdout=json.dumps([digests["api" if argv[-1] == image_ids["api-container"] else "worker"]]))
                 return Result()
@@ -79,10 +79,6 @@ class DeployManifestRecordTests(unittest.TestCase):
             "invalid NDJSON line": '{"Service":"api","ID":"container"}\nnot-json\n',
             "non-object NDJSON row": '{"Service":"api","ID":"container"}\n[]\n',
             "missing service": '[{"ID":"container"}]',
-            "duplicate service": (
-                '[{"Service":"api","ID":"container-one"},'
-                '{"Service":"api","ID":"container-two"}]'
-            ),
         }
         for label, output in invalid_outputs.items():
             with self.subTest(label=label), tempfile.TemporaryDirectory() as temporary:
@@ -100,16 +96,107 @@ class DeployManifestRecordTests(unittest.TestCase):
                         docker_mode="direct", runner=runner)
                 self.assertEqual(1, len(calls), "invalid listing must fail before container/image inspection")
 
+    def test_multiple_containers_for_one_service_accept_the_same_image(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_id = "sha256:" + "a" * 64
+            digest = "ghcr.io/example/api@sha256:" + "b" * 64
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=json.dumps([
+                        {"Service": "api", "ID": "api-one"},
+                        {"Service": "api", "ID": "api-two"},
+                    ]))
+                if argv[-1] in {"api-one", "api-two"}:
+                    return Result(stdout=f"{image_id}|False")
+                if "image" in argv:
+                    return Result(stdout=json.dumps([digest]))
+                raise AssertionError(f"unexpected command: {argv}")
+
+            self.assertEqual({"api": digest}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                docker_mode="direct", require_complete=True, runner=runner))
+
+    def test_multiple_containers_for_one_service_reject_divergent_images(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_ids = {"api-one": "sha256:" + "a" * 64,
+                         "api-two": "sha256:" + "b" * 64}
+            digests = {image_ids["api-one"]: "ghcr.io/example/api@sha256:" + "c" * 64,
+                       image_ids["api-two"]: "ghcr.io/example/api@sha256:" + "d" * 64}
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=json.dumps([
+                        {"Service": "api", "ID": "api-one"},
+                        {"Service": "api", "ID": "api-two"},
+                    ]))
+                if argv[-1] in image_ids:
+                    return Result(stdout=f"{image_ids[argv[-1]]}|False")
+                if "image" in argv:
+                    return Result(stdout=json.dumps([digests[argv[-1]]]))
+                raise AssertionError(f"unexpected command: {argv}")
+
+            with self.assertRaisesRegex(CollectionError, "divergent running image IDs"):
+                collect_service_images(
+                    deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                    docker_mode="direct", require_complete=True, runner=runner)
+
+    def test_compose_run_oneoffs_do_not_replace_or_conflict_with_service_images(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_id = "sha256:" + "a" * 64
+            oneoff_image_id = "sha256:" + "c" * 64
+            digest = "ghcr.io/example/api@sha256:" + "b" * 64
+            inspect_ids: list[str] = []
+            image_inspect_ids: list[str] = []
+            rows = [
+                {"Service": "api", "ID": "api-running"},
+                {"Service": "api", "ID": "api-oneoff"},
+                {"Service": "maintenance", "ID": "maintenance-oneoff"},
+            ]
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=json.dumps(rows))
+                if argv[-1] in {"api-running", "api-oneoff", "maintenance-oneoff"}:
+                    container = argv[-1]
+                    inspect_ids.append(container)
+                    oneoff = container.endswith("oneoff")
+                    running_image_id = oneoff_image_id if oneoff else image_id
+                    return Result(stdout=f"{running_image_id}|{'True' if oneoff else 'False'}")
+                if "image" in argv:
+                    image_inspect_ids.append(argv[-1])
+                    return Result(stdout=json.dumps([digest]))
+                raise AssertionError(f"unexpected command: {argv}")
+
+            self.assertEqual({"api": digest}, collect_service_images(
+                deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                docker_mode="direct", require_complete=True, runner=runner))
+            self.assertEqual(["api-running", "api-oneoff"], inspect_ids)
+            self.assertEqual([image_id], image_inspect_ids)
+
     def test_service_mapping_requires_complete_digest_coverage(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout='[{"Service":"worker","ID":"worker-container"}]')
+                if argv[-1] == "worker-container":
+                    return Result(stdout="sha256:" + "a" * 64 + "|False")
+                raise AssertionError(f"unexpected command: {argv}")
+
             with self.assertRaises(CollectionError):
                 collect_service_images(
                     deploy_path=root, compose_file="docker-compose.yml", services=["api"],
                     docker_mode="direct", require_complete=True,
-                    runner=lambda *_args, **_kwargs: Result(
-                        stdout='[{"Service":"worker","ID":"worker-container"}]'))
+                    runner=runner)
 
     def test_legacy_missing_repo_digests_does_not_block_mapping(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -120,7 +207,7 @@ class DeployManifestRecordTests(unittest.TestCase):
                 if "ps" in argv:
                     return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
                 if argv[-1] == "cid123":
-                    return Result(stdout=image_id)
+                    return Result(stdout=f"{image_id}|False")
                 if "image" in argv:
                     return Result(stdout="[]")
                 return Result()
@@ -135,7 +222,9 @@ class DeployManifestRecordTests(unittest.TestCase):
             def runner(argv: list[str], *, cwd: Path) -> Result:
                 if "ps" in argv:
                     return Result(stdout='[{"Service":"worker","ID":"worker-container"}]')
-                raise AssertionError("unrequested service must not be inspected")
+                if argv[-1] == "worker-container":
+                    return Result(stdout="sha256:" + "a" * 64 + "|False")
+                raise AssertionError("unrequested service must not be image-inspected")
 
             self.assertEqual({}, collect_service_images(
                 deploy_path=root, compose_file="docker-compose.yml", services=["api", "admin"],
@@ -241,7 +330,7 @@ class DeployManifestRecordTests(unittest.TestCase):
                 if "ps" in argv:
                     return Result(stdout='[{"Service":"api","ID":"api-container"}]')
                 if argv[-1] == "api-container":
-                    return Result(stdout=image_id)
+                    return Result(stdout=f"{image_id}|False")
                 if "image" in argv:
                     return Result(stdout=json.dumps([digest]))
                 return Result()

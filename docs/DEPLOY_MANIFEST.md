@@ -64,6 +64,11 @@ rule when `service_images_json` is supplied; an omitted input preserves its
 existing v1 contract for legacy callers. Explicit `{}` is supplied data, so it
 fails for a non-empty successful service list. Failed manifests may contain a
 partial service mapping for diagnosis and never replace `last-successful.json`.
+When collecting the mapping, the recorder ignores `docker compose run` one-off
+containers and containers belonging to services outside the requested set.
+Multiple regular containers for one requested service are accepted only when
+they resolve to the same immutable image ID and repository digest; divergent
+replicas fail the success capture.
 
 ## Prohibited data
 
