@@ -1319,7 +1319,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "c3b0bd83a2000db843fc50a7a4625a8e73ea1fd604665c01ee5fbd7de51c7753",
+      "source_sha256": "c0ca10afde64b7ceae6952374434488a17750f9e338cf8b7c2028c651fd16da7",
       "trust_boundary": "trusted-push"
     },
     {

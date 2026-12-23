@@ -379,6 +379,8 @@ jobs:
       NETWORK_RETRY_ATTEMPTS: ${{ inputs.network_retry_attempts }}
       NETWORK_RETRY_BACKOFF_SECONDS: ${{ inputs.network_retry_backoff_seconds }}
       RETRY_NETWORK: .optimizr-actions-source/scripts/container_release/retry_network.py
+      BUILDKIT_IMAGE: moby/buildkit@sha256:806a47f64ca083ba5729962932a9a5221cce2caf09948e20e671161835091f0c
+      BUILDKIT_BUILDER_NAME: optimizr-${{ github.run_id }}-${{ github.run_attempt }}-${{ matrix.service.name }}-build
     steps:
       - name: Checkout source
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
@@ -407,8 +409,46 @@ jobs:
           path: .optimizr-actions-source
           persist-credentials: false
 
-      - name: Set up Buildx
+      - name: Install Buildx CLI without container pull
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver: docker
+          name: default
+          use: false
+          version: v0.31.0
+          cleanup: false
+
+      - name: Pull and verify pinned BuildKit image
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 "$RETRY_NETWORK" --label "docker pull pinned BuildKit image" \
+            --attempts "$NETWORK_RETRY_ATTEMPTS" --backoff-seconds "$NETWORK_RETRY_BACKOFF_SECONDS" \
+            -- docker pull "$BUILDKIT_IMAGE"
+          if ! docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$BUILDKIT_IMAGE" \
+            | grep -Fxq "$BUILDKIT_IMAGE"; then
+            echo "::error::Pulled BuildKit image does not match the pinned immutable digest" >&2
+            exit 1
+          fi
+
+      - name: Create named Buildx builder from local image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx create \
+            --name "$BUILDKIT_BUILDER_NAME" \
+            --driver docker-container \
+            --driver-opt "image=$BUILDKIT_IMAGE"
+
+      - name: Use precreated Buildx builder
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          name: ${{ env.BUILDKIT_BUILDER_NAME }}
+          driver: docker-container
+          driver-opts: image=${{ env.BUILDKIT_IMAGE }}
+          version: v0.31.0
+          use: false
+          cleanup: false
 
       - name: Prepare local BuildKit cache (POSIX)
         if: inputs.cache_type == 'local' && runner.os != 'Windows'
@@ -467,6 +507,7 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc  # v7.4.0
         with:
+          builder: ${{ env.BUILDKIT_BUILDER_NAME }}
           context: ${{ matrix.service.context }}
           file: ${{ matrix.service.dockerfile }}
           target: ${{ matrix.service.target || '' }}
@@ -732,6 +773,14 @@ jobs:
           if-no-files-found: error
           retention-days: ${{ inputs.artifact_retention_days }}
 
+      - name: Remove named Buildx builder
+        if: always()
+        shell: bash
+        run: |
+          if docker buildx inspect "$BUILDKIT_BUILDER_NAME" >/dev/null 2>&1; then
+            docker buildx rm "$BUILDKIT_BUILDER_NAME"
+          fi
+
   aggregate_policy:
     name: Validate complete image and exception set
     needs: [validate, build]
@@ -900,8 +949,14 @@ jobs:
               output.write("image_digest=" + digest + "\n")
           PY
 
-      - name: Set up Buildx
+      - name: Set up Buildx CLI for manifest promotion
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069  # v4.4.1
+        with:
+          driver: docker
+          name: default
+          use: false
+          version: v0.31.0
+          cleanup: false
 
       - name: Log in to GHCR for promotion
         id: registry-login

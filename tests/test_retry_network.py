@@ -76,6 +76,80 @@ class RetryNetworkTests(unittest.TestCase):
         self.assertIn("classification=transient_exhausted, attempts=3/3, exit=1", messages[-1])
         self.assertTrue(messages[-1].startswith("::error title=Registry network operation failed::"))
 
+    def test_docker_hub_buildkit_timeout_recovers_on_retry(self) -> None:
+        command = [
+            "docker",
+            "pull",
+            "moby/buildkit@sha256:" + "a" * 64,
+        ]
+        runner = FakeRunner([
+            (1, "", "failed to do request: Head https://registry-1.docker.io/v2/: context deadline exceeded"),
+            (0, "Digest: sha256:" + "a" * 64 + "\n", ""),
+        ])
+        sleeps: list[float] = []
+        messages: list[str] = []
+
+        result = retry_network.run_with_retry(
+            command,
+            label="docker pull pinned BuildKit image",
+            attempts=3,
+            backoff_seconds=2,
+            runner=runner,
+            sleep=sleeps.append,
+            emit=messages.append,
+        )
+
+        self.assertEqual((0, 2, "recovered"), (result.returncode, result.attempts, result.classification))
+        self.assertEqual(command, runner.calls[0]["argv"])
+        self.assertEqual([2], sleeps)
+        self.assertTrue(any("succeeded on attempt 2/3" in message for message in messages))
+
+    def test_docker_hub_buildkit_timeout_exhaustion_fails_clearly(self) -> None:
+        message = (
+            "failed to fetch anonymous token: Get <redacted-auth-endpoint>: "
+            "net/http: timeout awaiting response headers"
+        )
+        runner = FakeRunner([(1, "", message)] * 3)
+        messages: list[str] = []
+
+        result = retry_network.run_with_retry(
+            ["docker", "pull", "moby/buildkit@sha256:" + "a" * 64],
+            label="docker pull pinned BuildKit image",
+            attempts=3,
+            backoff_seconds=0,
+            runner=runner,
+            sleep=lambda _: None,
+            emit=messages.append,
+        )
+
+        self.assertEqual((1, 3, "transient_exhausted"), (result.returncode, result.attempts, result.classification))
+        self.assertEqual(3, len(runner.calls))
+        self.assertIn("docker pull pinned BuildKit image", messages[-1])
+        self.assertIn("classification=transient_exhausted, attempts=3/3, exit=1", messages[-1])
+
+    def test_docker_hub_anonymous_token_header_timeout_is_transient(self) -> None:
+        message = (
+            "failed to fetch anonymous token: Get <redacted-auth-endpoint>: "
+            "net/http: timeout awaiting response headers"
+        )
+        runner = FakeRunner([(1, "", message), (0, "pinned image pulled", "")])
+        messages: list[str] = []
+        sleeps: list[float] = []
+
+        result = retry_network.run_with_retry(
+            ["docker", "pull", "moby/buildkit@sha256:" + "a" * 64],
+            label="docker pull pinned BuildKit image",
+            attempts=3,
+            backoff_seconds=2,
+            runner=runner,
+            sleep=sleeps.append,
+            emit=messages.append,
+        )
+
+        self.assertEqual((0, 2, "recovered"), (result.returncode, result.attempts, result.classification))
+        self.assertEqual([2], sleeps)
+        self.assertTrue(any("succeeded on attempt 2/3" in message for message in messages))
+
     def test_permanent_failure_is_never_retried(self) -> None:
         for stderr in (
             "Error response from daemon: unauthorized: authentication required",
