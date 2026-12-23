@@ -42,4 +42,20 @@ commands. Legacy inputs and workflow behavior remain unchanged.
 
 # Failure diagnostics
 
-`run_safe_sequence` writes a JSON diagnostic to stderr for each failed command attempt. It includes the phase, exit code, whether each stream contained output, and fixed signal labels recognized in each stream. Raw output, command text, environment values and manifest contents are never included. Unknown output is represented by stream presence only. Retry detection still uses the captured output internally. Guard and migration failures stop before rollout. Rollout and health failures retain the existing rollback behavior. Revert this change to restore the previous diagnostic behavior.
+`run_safe_sequence` writes one bounded JSON diagnostic to stderr for each
+failed command attempt. Its exact fields are `phase`, `exit_code`,
+`stdout_present`, `stderr_present`, `stdout_signals`, and `stderr_signals`.
+Phases are `guard`, `migration`, `rollout`, `health`, or `rollback`; signal
+labels are limited to `container_missing`, `container_removing`,
+`container_name_conflict`, `permission_denied`, `disk_full`,
+`connection_refused`, `timeout`, and `file_missing`. Unrecognized text only
+changes the stream-presence booleans. Raw stdout/stderr, command text,
+environment values, manifest contents, and arbitrary consumer data are never
+written to logs or summaries. Retry detection still examines captured output
+internally, but emits only these fixed labels.
+
+The sole workflow consumer is `_vps-monorepo-deploy.yml`, which invokes the
+existing CLI and positional arguments. CLI success/failure exit behavior and
+the workflow input contract remain unchanged. Tests cover secret-like and
+multiline output, every phase, retry behavior, rollback failure, and CLI exit
+status. The workflow does not forward raw subprocess output elsewhere.
