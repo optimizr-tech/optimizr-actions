@@ -1499,6 +1499,30 @@
       "trust_boundary": "trusted-pr"
     },
     {
+      "category": "test",
+      "evidence": "Private read-only Lighthouse reports and aggregate page measurements",
+      "examples": [
+        "uses: optimizr-tech/optimizr-actions/.github/workflows/_lighthouse.yml@v1"
+      ],
+      "inputs": {
+        "target_manifest_path": ""
+      },
+      "kind": "workflow",
+      "known_limitations": "Requires a private consumer repository and read-only public targets or local synthetic builds; measurements do not gate PRs or deployments",
+      "maturity": "stable-v1",
+      "metadata_status": "classified",
+      "outputs": {},
+      "path": ".github/workflows/_lighthouse.yml",
+      "permissions": {
+        "contents": "read"
+      },
+      "runner": [
+        "self-hosted-persistent"
+      ],
+      "source_sha256": "5f1bfe39b69e34d2fd93d463241c3c2c91961cb3f2fd290ee208f0762c77015b",
+      "trust_boundary": "trusted-push"
+    },
+    {
       "category": "deploy",
       "evidence": "Post-deploy denial and exposure probe results with manifest-bound evidence",
       "examples": [

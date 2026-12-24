@@ -1,0 +1,139 @@
+name: _lighthouse
+
+on:
+  workflow_call:
+    inputs:
+      target_manifest_path:
+        description: Repository-relative JSON manifest for read-only public and local synthetic pages
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  measure:
+    name: Private Lighthouse measurements
+    if: >-
+      (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+      github.ref == 'refs/heads/main'
+    runs-on: ["self-hosted", "Linux", "local-docker"]
+    timeout-minutes: 15
+    concurrency:
+      group: lighthouse-${{ github.repository }}
+      cancel-in-progress: false
+    env:
+      LHCI_VERSION: 0.16.1
+      CHROME_VERSION: 159.0.8154.112
+    steps:
+      - name: Enforce trusted schedule or manual main run
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_REF" != "refs/heads/main" ]]; then
+            echo "Lighthouse measurements require the consumer main branch" >&2
+            exit 1
+          fi
+          if [[ "$EVENT_NAME" != "schedule" && "$EVENT_NAME" != "workflow_dispatch" ]]; then
+            echo "Lighthouse measurements require schedule or workflow_dispatch" >&2
+            exit 1
+          fi
+
+      - name: Checkout trusted consumer main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: caller
+          persist-credentials: false
+
+      - name: Checkout reusable workflow source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-source
+          persist-credentials: false
+
+      - name: Validate targets and private artifact destination
+        id: validate
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TARGET_MANIFEST_PATH: ${{ inputs.target_manifest_path }}
+        run: |
+          set -euo pipefail
+          python3 .optimizr-actions-source/scripts/lighthouse/runner.py validate \
+            --repo-root "$GITHUB_WORKSPACE/caller" \
+            --manifest "$TARGET_MANIFEST_PATH" \
+            --output-dir "$RUNNER_TEMP/lighthouse/validated-manifest.json"
+
+      - name: Set up Node.js for Lighthouse CI
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: "22"
+          check-latest: false
+          package-manager-cache: ${{ runner.environment == 'github-hosted' }}
+
+      - name: Download the pinned Chrome for Testing build
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 .optimizr-actions-source/scripts/lighthouse/runner.py download-chrome \
+            --destination "$RUNNER_TEMP/lighthouse/chrome"
+
+      - name: Install pinned Lighthouse CI
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$RUNNER_TEMP/lighthouse/tools"
+          mkdir -p "$tool_dir"
+          cp .optimizr-actions-source/scripts/lighthouse/package.json \
+             .optimizr-actions-source/scripts/lighthouse/package-lock.json "$tool_dir/"
+          npm ci --prefix "$tool_dir" --ignore-scripts --no-audit --no-fund
+
+      - name: Start local synthetic target
+        if: steps.validate.outputs.has_local == 'true'
+        shell: bash
+        env:
+          LOCAL_START_SCRIPT: ${{ steps.validate.outputs.local_start_script }}
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/caller/$LOCAL_START_SCRIPT"
+
+      - name: Collect three mobile and desktop runs per page
+        id: collect
+        shell: bash
+        env:
+          MANIFEST_FILE: ${{ steps.validate.outputs.manifest_file }}
+          LHCI_BIN: ${{ runner.temp }}/lighthouse/tools/node_modules/.bin/lhci
+          CHROME_PATH: ${{ runner.temp }}/lighthouse/chrome/chrome-linux64/chrome
+        run: |
+          set -euo pipefail
+          python3 .optimizr-actions-source/scripts/lighthouse/runner.py collect \
+            --manifest "$MANIFEST_FILE" \
+            --output-dir "$RUNNER_TEMP/lighthouse/reports" \
+            --workspace "$GITHUB_WORKSPACE/caller" \
+            --lhci-bin "$LHCI_BIN" \
+            --chrome-path "$CHROME_PATH"
+
+      - name: Stop local synthetic target
+        if: always() && steps.validate.outputs.has_local == 'true'
+        shell: bash
+        env:
+          LOCAL_STOP_SCRIPT: ${{ steps.validate.outputs.local_stop_script }}
+        run: |
+          set -euo pipefail
+          bash "$GITHUB_WORKSPACE/caller/$LOCAL_STOP_SCRIPT"
+
+      - name: Upload private measurement reports
+        if: always() && steps.validate.outputs.valid == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        with:
+          name: lighthouse-measurements-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/lighthouse/reports
+          if-no-files-found: warn
+          retention-days: 14
