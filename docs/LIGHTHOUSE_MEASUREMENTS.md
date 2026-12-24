@@ -14,6 +14,8 @@ Keep the manifest in the consumer repository. It can contain up to eight unique 
 
 The runner rechecks every destination at connection time through a local loopback proxy. The proxy resolves each `CONNECT` host once, rejects the entire answer if any returned address is not public, and connects directly to one checked numeric address. Chrome is configured to use that proxy for all requests, to route loopback URLs through it, to disable browser-side DNS resolution for page hosts, to disable QUIC, and to prevent WebRTC from using non-proxied UDP. The proxy permits only HTTPS on port 443. A redirect or page resource receives the same checks as the initial page. If the proxy fails, Chrome has no `DIRECT` fallback.
 
+The runner passes these flags through LHCI 0.16.1 `collect.settings.chromeFlags`; it does not use a Puppeteer script. The integrated verification command `python scripts/lighthouse/verify_real_lhci_proxy.py` runs the real LHCI CLI and Chrome against a synthetic HTTPS fixture. It requires the Python `cryptography` package to create an ephemeral certificate in a temporary directory. It checks that both a redirect and a page resource targeting loopback reach the proxy and are rejected before the synthetic origin receives them. The job rejects UID 0 and leaves Chrome's sandbox enabled; it does not use `--no-sandbox`.
+
 Known analytics and visit-counting endpoints are blocked so measurement traffic does not pollute analytics. Do not put credentials, internal addresses or store data in the public `optimizr-actions` repository, its workflow source or logs.
 
 ## Report storage and privacy

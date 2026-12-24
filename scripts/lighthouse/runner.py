@@ -38,6 +38,7 @@ DEFAULT_BLOCKED_URL_PATTERNS = (
     "*mixpanel.com/*",
     "*matomo/*",
 )
+COLLECTION_RUNS = 3
 ALLOWED_SURFACES = {"storefront", "institutional", "serve-admin", "corp-docs"}
 ADMIN_SURFACES = {"serve-admin", "corp-docs"}
 SEO_SURFACES = {"storefront", "institutional"}
@@ -317,9 +318,10 @@ def summarize_reports(manifest: dict[str, Any], report_root: Path) -> list[dict[
                 if item["lhr"].get("requestedUrl") == target["url"]
                 and f"/{target['mode']}-{device}" in item["path"].as_posix()
             ]
-            if len(matching) != 3:
+            if len(matching) != COLLECTION_RUNS:
                 raise RuntimeError(
-                    f"expected three {device} Lighthouse reports for target {target['id']}; got {len(matching)}"
+                    f"expected {COLLECTION_RUNS} {device} Lighthouse reports for target {target['id']}; "
+                    f"got {len(matching)}"
                 )
             request_counts: list[int | None] = []
             js_sizes: list[int | None] = []
@@ -371,8 +373,8 @@ def _write_summary(rows: list[dict[str, Any]], output_dir: Path) -> None:
     summary_md.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
-def _chrome_launch_args(mode: str, proxy_address: str | None) -> list[str]:
-    launch_args = ["--no-sandbox", "--disable-dev-shm-usage"]
+def _chrome_flags(mode: str, proxy_address: str | None) -> str:
+    launch_args = ["--disable-dev-shm-usage"]
     if mode == "read-only-public":
         if not proxy_address:
             raise ValueError("public measurement requires the local egress proxy")
@@ -382,15 +384,40 @@ def _chrome_launch_args(mode: str, proxy_address: str | None) -> list[str]:
                 "--proxy-bypass-list=<-loopback>",
                 "--disable-quic",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
+                '--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"',
             )
         )
     elif proxy_address is not None:
         raise ValueError("local synthetic measurement must not use the public egress proxy")
-    return launch_args
+    return " ".join(launch_args)
+
+
+def _require_unprivileged_chrome() -> None:
+    if hasattr(os, "geteuid") and os.geteuid() == 0:
+        raise RuntimeError("Lighthouse Chrome must run as an unprivileged user to keep the sandbox enabled")
+
+
+def _collect_settings(
+    device: str,
+    categories: list[str],
+    mode: str,
+    proxy_address: str | None,
+    blocked_url_patterns: list[str],
+) -> dict[str, Any]:
+    settings: dict[str, Any] = {
+        "onlyCategories": categories,
+        "chromeFlags": _chrome_flags(mode, proxy_address),
+        "blockedUrlPatterns": blocked_url_patterns,
+    }
+    if device == "desktop":
+        settings["preset"] = "desktop"
+    elif device != "mobile":
+        raise ValueError(f"unsupported Lighthouse device: {device}")
+    return settings
 
 
 def collect_command(args: argparse.Namespace) -> None:
+    _require_unprivileged_chrome()
     manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
     report_root = Path(args.output_dir).resolve()
     report_root.mkdir(parents=True, exist_ok=True)
@@ -413,19 +440,16 @@ def collect_command(args: argparse.Namespace) -> None:
                         "ci": {
                             "collect": {
                                 "url": [target["url"] for target in targets],
-                                "numberOfRuns": 3,
+                                "numberOfRuns": COLLECTION_RUNS,
                                 "chromePath": args.chrome_path,
-                                "puppeteerLaunchOptions": {
-                                    "args": _chrome_launch_args(mode, proxy_address),
-                                },
-                                "settings": {
-                                    "preset": device,
-                                    "onlyCategories": categories,
-                                    "blockedUrlPatterns": (
-                                        list(DEFAULT_BLOCKED_URL_PATTERNS)
-                                        + list(manifest["blocked_url_patterns"])
-                                    ),
-                                },
+                                "settings": _collect_settings(
+                                    device,
+                                    categories,
+                                    mode,
+                                    proxy_address,
+                                    list(DEFAULT_BLOCKED_URL_PATTERNS)
+                                    + list(manifest["blocked_url_patterns"]),
+                                ),
                             },
                             "upload": {"target": "filesystem", "outputDir": str(destination)},
                         }
@@ -440,6 +464,10 @@ def collect_command(args: argparse.Namespace) -> None:
                         timeout=600,
                         env={**os.environ, "CHROME_PATH": args.chrome_path},
                     )
+                    if mode == "read-only-public" and proxy_context.connect_requests == 0:
+                        raise RuntimeError(
+                            "Lighthouse did not contact the required local egress proxy; refusing the report"
+                        )
                     if result.returncode:
                         raise RuntimeError(
                             f"Lighthouse collection failed for {mode} {device} group with exit {result.returncode}"
@@ -453,7 +481,7 @@ def collect_command(args: argparse.Namespace) -> None:
             output.write("## Lighthouse measurement medians\n\n")
             output.write(summary)
             output.write("\n")
-    print(f"Recorded three mobile and desktop runs for {len(manifest['targets'])} target pages.")
+    print(f"Recorded {COLLECTION_RUNS} mobile and desktop runs for {len(manifest['targets'])} target pages.")
 
 
 def parser() -> argparse.ArgumentParser:

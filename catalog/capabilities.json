@@ -1519,7 +1519,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "5f1bfe39b69e34d2fd93d463241c3c2c91961cb3f2fd290ee208f0762c77015b",
+      "source_sha256": "aaa530664a10c52ed99706a9a99c4f9aa11ebf9c7e704c8db96ba948a273c237",
       "trust_boundary": "trusted-push"
     },
     {

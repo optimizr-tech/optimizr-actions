@@ -106,6 +106,25 @@ class _ThreadingProxyServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def __init__(
+        self,
+        address: tuple[str, int],
+        handler: type[socketserver.BaseRequestHandler],
+        resolver: Resolver | None = None,
+        socket_factory: SocketFactory | None = None,
+    ) -> None:
+        self.resolver = resolver
+        self.socket_factory = socket_factory
+        self.connect_requests = 0
+        self.connect_authorities: list[tuple[str, int]] = []
+        self._connect_lock = threading.Lock()
+        super().__init__(address, handler)
+
+    def record_connect_request(self, host: str, port: int) -> None:
+        with self._connect_lock:
+            self.connect_requests += 1
+            self.connect_authorities.append((host, port))
+
 
 class _PublicProxyHandler(socketserver.BaseRequestHandler):
     def handle(self) -> None:
@@ -120,6 +139,8 @@ class _PublicProxyHandler(socketserver.BaseRequestHandler):
             if len(parts) != 3 or parts[0].upper() != "CONNECT":
                 self._reply(403, "Forbidden")
                 return
+            proxy = self.server
+            assert isinstance(proxy, _ThreadingProxyServer)
             while True:
                 header = request.readline(8193)
                 if len(header) > 8192:
@@ -128,7 +149,13 @@ class _PublicProxyHandler(socketserver.BaseRequestHandler):
                 if header in {b"\r\n", b"\n", b""}:
                     break
             host, port = _connect_authority(parts[1])
-            upstream = open_pinned_public_socket(host, port)
+            proxy.record_connect_request(host, port)
+            upstream = open_pinned_public_socket(
+                host,
+                port,
+                resolver=proxy.resolver,
+                socket_factory=proxy.socket_factory,
+            )
         except ValueError:
             self._reply(403, "Forbidden")
             return
@@ -173,14 +200,26 @@ class _PublicProxyHandler(socketserver.BaseRequestHandler):
 class PublicEgressProxy:
     """Loopback-only fail-closed HTTP CONNECT proxy for public HTTPS pages."""
 
-    def __init__(self) -> None:
-        self._server = _ThreadingProxyServer(("127.0.0.1", 0), _PublicProxyHandler)
+    def __init__(self, resolver: Resolver | None = None, socket_factory: SocketFactory | None = None) -> None:
+        self._server = _ThreadingProxyServer(
+            ("127.0.0.1", 0), _PublicProxyHandler, resolver=resolver, socket_factory=socket_factory
+        )
         self._thread: threading.Thread | None = None
 
     @property
     def address(self) -> str:
         host, port = self._server.server_address
         return f"http://{host}:{port}"
+
+    @property
+    def connect_requests(self) -> int:
+        with self._server._connect_lock:
+            return self._server.connect_requests
+
+    @property
+    def connect_authorities(self) -> tuple[tuple[str, int], ...]:
+        with self._server._connect_lock:
+            return tuple(self._server.connect_authorities)
 
     def __enter__(self) -> str:
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)

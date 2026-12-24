@@ -16,6 +16,7 @@ import runner  # noqa: E402
 
 WORKFLOW = ROOT / ".github/workflows/_lighthouse.yml"
 DOCS = ROOT / "docs/LIGHTHOUSE_MEASUREMENTS.md"
+RUNNER = ROOT / "scripts/lighthouse/runner.py"
 UPLOAD_ACTION = "actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a"
 
 
@@ -58,7 +59,26 @@ class LighthouseWorkflowContractTests(unittest.TestCase):
         self.assertIn('"target": "filesystem"', (ROOT / "scripts/lighthouse/runner.py").read_text(encoding="utf-8"))
         self.assertNotIn("temporary-public-storage", text)
         self.assertIn("temporary-public-storage", DOCS.read_text(encoding="utf-8"))
-        self.assertIn("private consumer repository", (ROOT / "scripts/lighthouse/runner.py").read_text(encoding="utf-8"))
+        self.assertIn(
+            "private consumer repository",
+            (ROOT / "scripts/lighthouse/runner.py").read_text(encoding="utf-8"),
+        )
+
+    def test_chrome_flags_use_lhci_collect_settings_not_puppeteer_launch_options(self) -> None:
+        runner_source = RUNNER.read_text(encoding="utf-8")
+
+        self.assertIn('"chromeFlags": _chrome_flags(mode, proxy_address)', runner_source)
+        self.assertNotIn("puppeteerLaunchOptions", runner_source)
+        self.assertIn("verify_real_lhci_proxy.py", DOCS.read_text(encoding="utf-8"))
+
+    def test_mobile_uses_lighthouse_default_and_desktop_uses_supported_preset(self) -> None:
+        mobile = runner._collect_settings("mobile", ["accessibility"], "local-synthetic", None, [])
+        desktop = runner._collect_settings("desktop", ["accessibility"], "local-synthetic", None, [])
+
+        self.assertNotIn("preset", mobile)
+        self.assertEqual(desktop["preset"], "desktop")
+        with self.assertRaisesRegex(ValueError, "unsupported Lighthouse device"):
+            runner._collect_settings("tablet", ["accessibility"], "local-synthetic", None, [])
 
     def test_manifest_requires_read_only_public_or_local_synthetic_targets(self) -> None:
         root = ROOT
@@ -302,18 +322,82 @@ class PublicEgressProxySecurityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "only HTTPS on port 443"):
             public_proxy.open_pinned_public_socket("public.example", 0, resolver=lambda *_a, **_k: [])
 
-    def test_public_chrome_uses_fail_closed_proxy_and_disables_loopback_bypass(self) -> None:
-        args = runner._chrome_launch_args("read-only-public", "http://127.0.0.1:43210")
+    def test_public_chrome_flags_use_the_lhci_collect_setting_and_keep_sandbox(self) -> None:
+        flags = runner._chrome_flags("read-only-public", "http://127.0.0.1:43210")
 
-        self.assertIn("--proxy-server=http://127.0.0.1:43210", args)
-        self.assertIn("--proxy-bypass-list=<-loopback>", args)
-        self.assertIn("--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1", args)
-        self.assertIn("--disable-quic", args)
-        self.assertIn("--force-webrtc-ip-handling-policy=disable_non_proxied_udp", args)
-        self.assertFalse(any("direct://" in arg for arg in args))
-        self.assertNotIn("--proxy-server", runner._chrome_launch_args("local-synthetic", None))
+        self.assertIn("--proxy-server=http://127.0.0.1:43210", flags)
+        self.assertIn("--proxy-bypass-list=<-loopback>", flags)
+        self.assertIn('--host-resolver-rules="MAP * ~NOTFOUND, EXCLUDE 127.0.0.1"', flags)
+        self.assertIn("--disable-quic", flags)
+        self.assertIn("--force-webrtc-ip-handling-policy=disable_non_proxied_udp", flags)
+        self.assertNotIn("--no-sandbox", flags)
+        self.assertNotIn("direct://", flags)
+        self.assertNotIn("--proxy-server", runner._chrome_flags("local-synthetic", None))
         with self.assertRaisesRegex(ValueError, "requires the local egress proxy"):
-            runner._chrome_launch_args("read-only-public", None)
+            runner._chrome_flags("read-only-public", None)
+
+    def test_workflow_rejects_root_runner_instead_of_disabling_chrome_sandbox(self) -> None:
+        workflow_text = WORKFLOW.read_text(encoding="utf-8")
+
+        self.assertIn("Require the Chrome sandbox", workflow_text)
+        self.assertIn('"$(id -u)" -eq 0', workflow_text)
+        self.assertIn("--no-sandbox is not allowed", workflow_text)
+        self.assertLess(
+            workflow_text.index("Require the Chrome sandbox"),
+            workflow_text.index("Download the pinned Chrome for Testing build"),
+        )
+
+    def test_collect_refuses_success_when_lhci_never_contacts_public_proxy(self) -> None:
+        from types import SimpleNamespace
+        import json
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            manifest = root / "manifest.json"
+            manifest.write_text(
+                json.dumps(
+                    {
+                        "targets": [
+                            {"url": "https://public.example/", "mode": "read-only-public", "seo": False}
+                        ],
+                        "blocked_url_patterns": [],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            proxies: list[public_proxy.PublicEgressProxy] = []
+
+            def create_proxy() -> public_proxy.PublicEgressProxy:
+                proxy = public_proxy.PublicEgressProxy()
+                proxies.append(proxy)
+                return proxy
+
+            args = SimpleNamespace(
+                manifest=str(manifest),
+                output_dir=str(root / "reports"),
+                workspace=str(root),
+                lhci_bin="lhci",
+                chrome_path="chrome",
+            )
+            with patch.object(runner, "_require_unprivileged_chrome"):
+                with patch.object(runner, "PublicEgressProxy", side_effect=create_proxy):
+                    with patch.object(
+                        runner.subprocess,
+                        "run",
+                        return_value=runner.subprocess.CompletedProcess([], 0),
+                    ):
+                        with self.assertRaisesRegex(
+                            RuntimeError, "did not contact the required local egress proxy"
+                        ):
+                            runner.collect_command(args)
+
+        self.assertEqual(len(proxies), 1)
+        self.assertEqual(proxies[0].connect_requests, 0)
+
+    def test_root_cannot_run_lighthouse_chrome_without_its_sandbox(self) -> None:
+        with patch.object(runner.os, "geteuid", return_value=0, create=True):
+            with self.assertRaisesRegex(RuntimeError, "unprivileged user"):
+                runner._require_unprivileged_chrome()
 
 
 if __name__ == "__main__":

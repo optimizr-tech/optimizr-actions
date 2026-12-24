@@ -78,6 +78,15 @@ jobs:
           check-latest: false
           package-manager-cache: ${{ runner.environment == 'github-hosted' }}
 
+      - name: Require the Chrome sandbox
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$(id -u)" -eq 0 ]]; then
+            echo "Lighthouse Chrome must run as an unprivileged user; --no-sandbox is not allowed" >&2
+            exit 1
+          fi
+
       - name: Download the pinned Chrome for Testing build
         shell: bash
         run: |
