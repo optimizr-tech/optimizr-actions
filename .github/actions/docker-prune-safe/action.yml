@@ -69,10 +69,38 @@ runs:
           true)
             # This daemon is shared by trusted VPS deployments. The explicit
             # opt-in keeps accidental reuse from pruning another stack.
-            docker_cmd container prune -f
-            docker_cmd image prune -f
-            docker_cmd image prune -af --filter "until=${IMAGE_AGE}"
-            docker_cmd builder prune -af --filter "until=${IMAGE_AGE}"
+            # When a host cleanup lock path is supplied, global prune runs only
+            # if no other deployment or host cleanup currently holds that lock.
+            host_lock_path="${HOST_CLEANUP_LOCK_PATH:-}"
+            run_global_prune=true
+            if [ -n "$host_lock_path" ]; then
+              host_lock_dir="$(dirname -- "$host_lock_path")"
+              if [ ! -e "$host_lock_path" ] && [ -d "$host_lock_dir" ] && [ -w "$host_lock_dir" ]; then
+                (umask 022 && : >>"$host_lock_path") 2>/dev/null || true
+              fi
+              if [ ! -r "$host_lock_path" ]; then
+                echo "::notice::Host cleanup lock is unavailable ($host_lock_path); skipping global Docker prune"
+                run_global_prune=false
+              elif ! exec 8<"$host_lock_path" 2>/dev/null; then
+                echo "::notice::Cannot open host cleanup lock ($host_lock_path); skipping global Docker prune"
+                run_global_prune=false
+              elif ! flock -x -n 8; then
+                exec 8<&-
+                echo "::notice::Another deployment or host cleanup is active ($host_lock_path); skipping global Docker prune"
+                run_global_prune=false
+              fi
+            fi
+            if [ "$run_global_prune" = true ]; then
+              # Another deployment without a lock may have created a container
+              # it has not started yet, or built an image it does not use yet.
+              docker_cmd container prune -f --filter "until=1h"
+              docker_cmd image prune -f --filter "until=1h"
+              docker_cmd image prune -af --filter "until=${IMAGE_AGE}"
+              docker_cmd builder prune -af --filter "until=${IMAGE_AGE}"
+              if [ -n "$host_lock_path" ]; then
+                exec 8<&-
+              fi
+            fi
             ;;
           false)
             echo "::notice::Global Docker pruning is disabled; workspace cleanup only"

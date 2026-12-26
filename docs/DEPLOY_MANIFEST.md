@@ -58,8 +58,13 @@ Allowed deployment statuses are `success` and `failure`. Healthcheck statuses ar
 
 Image digests must be `unknown` or a lowercase `sha256:<64 hex characters>` value.
 The `record-deploy-manifest` recorder requires exactly one immutable
-`service_images` repository digest for every service before it writes a
-successful manifest. The standalone writer validates the same completeness
+`service_images` entry for every active service before it writes a
+successful manifest: a pullable `<repo>@sha256:<64 hex characters>` digest for
+registry images (required whenever a prebuilt Compose override file is used), or
+`local:sha256:<64 hex characters>` when an image was built locally without
+registry digest metadata. When `services` is omitted, active services are
+discovered through `docker compose config --format json` so inactive Compose
+profiles are excluded. The standalone writer validates the same completeness
 rule when `service_images_json` is supplied; an omitted input preserves its
 existing v1 contract for legacy callers. Explicit `{}` is supplied data, so it
 fails for a non-empty successful service list. Failed manifests may contain a
@@ -67,7 +72,7 @@ partial service mapping for diagnosis and never replace `last-successful.json`.
 When collecting the mapping, the recorder ignores `docker compose run` one-off
 containers and containers belonging to services outside the requested set.
 Multiple regular containers for one requested service are accepted only when
-they resolve to the same immutable image ID and repository digest; divergent
+they resolve to the same immutable image ID and image reference; divergent
 replicas fail the success capture.
 
 ## Prohibited data
@@ -117,7 +122,7 @@ The recorder uses fixed Docker argv to collect only:
 - caller-declared migration result;
 - explicit optional-build result in monorepo deploys.
 
-A failed build, rollout, migration or health stage leaves the job failed and produces a failure manifest without replacing `last-successful.json`. A successful manifest is written only after rollout, verification, evidence upload and cleanup have completed.
+A failed build, rollout, migration or health stage leaves the job failed and produces a failure manifest without replacing `last-successful.json`. A successful manifest is written after rollout, verification, evidence upload and workspace cleanup have completed, while the shared host cleanup lock is still held and before `docker-prune-safe` runs host-wide container or image pruning.
 
 The monorepo reusable no longer calls the compatibility `wait-for-healthcheck` action from `optimizr-infra-ops`; it retains the same health wait before post-deploy commands.
 

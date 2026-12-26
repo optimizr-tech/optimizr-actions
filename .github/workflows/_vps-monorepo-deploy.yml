@@ -1313,16 +1313,6 @@ jobs:
           if_no_files_found: error
           retention_days: '30'
 
-      - name: Cleanup runner and Docker leftovers
-        if: always() && inputs.run_prune
-        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
-        with:
-          image_age_threshold: ${{ inputs.image_age_threshold }}
-          docker_mode: ${{ inputs.docker_mode }}
-          # This reusable runs only on the trusted VPS lane. Keep the
-          # host-wide operation explicit because the daemon is shared.
-          allow_global_prune: true
-
       - name: Clean registry authentication state
         if: always() && inputs.deployment_mode == 'prebuilt-images' && inputs.registry_auth_mode != 'anonymous'
         shell: bash
@@ -1473,7 +1463,7 @@ jobs:
               pkill -TERM -P "$holder_pid" 2>/dev/null || true
               kill -TERM "$holder_pid" 2>/dev/null || true
               for _ in 1 2 3 4; do
-                if ! kill -0 "$holder_pid" 2>/dev/null; then
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
                   break
                 fi
                 sleep 0.5
@@ -1481,6 +1471,24 @@ jobs:
               kill -KILL -- -"$holder_pid" 2>/dev/null || true
               pkill -KILL -P "$holder_pid" 2>/dev/null || true
               kill -KILL "$holder_pid" 2>/dev/null || true
+              for _ in 1 2 3 4; do
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 0.2
+              done
             fi
           fi
           rm -f -- "$pid_file" "$ready_file"
+
+      - name: Cleanup runner and Docker leftovers
+        if: always() && inputs.run_prune
+        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
+        env:
+          HOST_CLEANUP_LOCK_PATH: ${{ inputs.host_cleanup_lock_path }}
+        with:
+          image_age_threshold: ${{ inputs.image_age_threshold }}
+          docker_mode: ${{ inputs.docker_mode }}
+          # This reusable runs only on the trusted VPS lane. Keep the
+          # host-wide operation explicit because the daemon is shared.
+          allow_global_prune: true

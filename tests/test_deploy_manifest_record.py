@@ -199,10 +199,34 @@ class DeployManifestRecordTests(unittest.TestCase):
                     runner=runner)
 
     def test_legacy_missing_repo_digests_does_not_block_mapping(self) -> None:
+        for empty_digests in ("[]", "null"):
+            with self.subTest(empty_digests=empty_digests), tempfile.TemporaryDirectory() as temporary:
+                root = Path(temporary)
+                (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+                image_id = "sha256:" + "d" * 64
+                def runner(argv: list[str], *, cwd: Path) -> Result:
+                    if "ps" in argv:
+                        return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
+                    if argv[-1] == "cid123":
+                        return Result(stdout=f"{image_id}|False")
+                    if "image" in argv:
+                        return Result(stdout=empty_digests)
+                    return Result()
+                expected = {"api": f"local:{image_id}"}
+                self.assertEqual(expected, collect_service_images(
+                    deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                    docker_mode="direct", require_complete=True, runner=runner))
+                self.assertEqual(expected, collect_service_images(
+                    deploy_path=root, compose_file="docker-compose.yml", services=["api"],
+                    docker_mode="direct", require_complete=False, runner=runner))
+
+    def test_prebuilt_override_still_requires_repository_digest_on_success(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
             (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            (root / "prebuilt.yml").write_text("services: {}\n", encoding="utf-8")
             image_id = "sha256:" + "d" * 64
+
             def runner(argv: list[str], *, cwd: Path) -> Result:
                 if "ps" in argv:
                     return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
@@ -210,10 +234,43 @@ class DeployManifestRecordTests(unittest.TestCase):
                     return Result(stdout=f"{image_id}|False")
                 if "image" in argv:
                     return Result(stdout="[]")
-                return Result()
-            self.assertEqual({}, collect_service_images(
-                deploy_path=root, compose_file="docker-compose.yml", services=["api"],
-                docker_mode="direct", runner=runner))
+                raise AssertionError(f"unexpected command: {argv}")
+
+            with self.assertRaisesRegex(CollectionError, "has no repository digest metadata"):
+                collect_service_images(
+                    deploy_path=root,
+                    compose_file="docker-compose.yml",
+                    compose_override_file="prebuilt.yml",
+                    services=["api"],
+                    docker_mode="direct",
+                    require_complete=True,
+                    runner=runner,
+                )
+
+    def test_failed_image_inspect_still_fails_on_success_without_override(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            (root / "docker-compose.yml").write_text("services: {}\n", encoding="utf-8")
+            image_id = "sha256:" + "d" * 64
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if "ps" in argv:
+                    return Result(stdout=json.dumps([{"Service": "api", "ID": "cid123"}]))
+                if argv[-1] == "cid123":
+                    return Result(stdout=f"{image_id}|False")
+                if "image" in argv:
+                    return Result(returncode=1, stdout="[]")
+                raise AssertionError(f"unexpected command: {argv}")
+
+            with self.assertRaisesRegex(CollectionError, "has no repository digest metadata"):
+                collect_service_images(
+                    deploy_path=root,
+                    compose_file="docker-compose.yml",
+                    services=["api"],
+                    docker_mode="direct",
+                    require_complete=True,
+                    runner=runner,
+                )
 
     def test_failed_manifest_can_record_partial_service_mapping(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -240,8 +297,10 @@ class DeployManifestRecordTests(unittest.TestCase):
 
             def runner(argv: list[str], *, cwd: Path) -> Result:
                 calls.append(list(argv))
+                if argv[-3:] == ["config", "--format", "json"]:
+                    return Result(stdout='{"services":{"api":{},"worker":{}}}\n')
                 if argv[-2:] == ["config", "--services"]:
-                    return Result(stdout="api\nworker\n")
+                    raise AssertionError("config --services enables inactive Compose profiles")
                 if argv[-2:] == ["config", "--images"]:
                     return Result(stdout="example/api:1\n")
                 if "image" in argv:
@@ -269,6 +328,68 @@ class DeployManifestRecordTests(unittest.TestCase):
             self.assertIn("config", flattened)
             self.assertIn("inspect", flattened)
             self.assertTrue(any(argument.endswith("prebuilt-images.yml") for argument in flattened))
+
+    def test_active_compose_services_exclude_disabled_profiles_and_cover_exited_oneshots(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            deploy_path = Path(temporary)
+            (deploy_path / "docker-compose.secure.yml").write_text("services: {}\n", encoding="utf-8")
+            (deploy_path / ".optimizr-prebuilt-images.yml").write_text("services: {}\n", encoding="utf-8")
+            digests = {
+                "cdn-api": "ghcr.io/example/cdn-api@sha256:" + "a" * 64,
+                "minio": "ghcr.io/example/minio@sha256:" + "b" * 64,
+                "minio-init": "ghcr.io/example/minio-init@sha256:" + "c" * 64,
+            }
+            image_ids = {
+                "cdn-api": "sha256:" + "1" * 64,
+                "minio": "sha256:" + "2" * 64,
+                "minio-init": "sha256:" + "3" * 64,
+            }
+
+            def runner(argv: list[str], *, cwd: Path) -> Result:
+                if argv[-2:] == ["config", "--services"]:
+                    # Compose config --services includes inactive profile service rembg.
+                    return Result(stdout="cdn-api\nminio\nminio-init\nrembg\n")
+                if argv[-3:] == ["config", "--format", "json"]:
+                    return Result(stdout=json.dumps({
+                        "services": {"cdn-api": {}, "minio": {}, "minio-init": {}},
+                    }))
+                if argv[-2:] == ["config", "--images"]:
+                    return Result(stdout="\n".join(digests.values()) + "\n")
+                if "ps" in argv:
+                    return Result(stdout="\n".join(
+                        json.dumps({"Service": svc, "ID": f"{svc}-cid"})
+                        for svc in ("cdn-api", "minio", "minio-init")
+                    ))
+                for svc, image_id in image_ids.items():
+                    if argv[-1] == f"{svc}-cid":
+                        return Result(stdout=f"{image_id}|False")
+                    if "image" in argv and argv[-1] == image_id:
+                        return Result(stdout=json.dumps([digests[svc]]))
+                if argv[-1] == "optimizr-cdn-api":
+                    return Result(stdout="true|healthy\n")
+                return Result()
+
+            services, _, _ = collect_state(
+                deploy_path=deploy_path,
+                compose_file="docker-compose.secure.yml",
+                compose_override_file=".optimizr-prebuilt-images.yml",
+                container_name="optimizr-cdn-api",
+                services="",
+                docker_mode="sudo",
+                runner=runner,
+            )
+            self.assertEqual(["cdn-api", "minio", "minio-init"], services)
+            self.assertNotIn("rembg", services)
+            mapping = collect_service_images(
+                deploy_path=deploy_path,
+                compose_file="docker-compose.secure.yml",
+                compose_override_file=".optimizr-prebuilt-images.yml",
+                services=services,
+                docker_mode="sudo",
+                require_complete=True,
+                runner=runner,
+            )
+            self.assertEqual(digests, mapping)
 
     def test_rejects_compose_traversal(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

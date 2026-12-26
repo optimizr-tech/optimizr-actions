@@ -178,14 +178,15 @@ class PreRolloutTests(unittest.TestCase):
             self.assertTrue(events[-1].startswith("rollback "))
 
     def test_unsafe_last_good_guard_blocks_all_mutations(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            path=self.manifest(Path(tmp)); payload=json.loads(path.read_text())
-            payload["service_images"]["api"]="sha256:"+"a"*64; path.write_text(json.dumps(payload))
-            events=[]
-            with self.assertRaisesRegex(ValueError,"immutable"):
-                run_safe_sequence(path,["api","storefront","admin"],'guard "$LAST_SUCCESSFUL_MANIFEST"','migration "$PRE_ROLLOUT_SERVICES"',"rollout","health","rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
-                                  lambda *a,**k: events.append(a) or Result())
-            self.assertEqual([],events)
+        for non_pullable in ("sha256:" + "a" * 64, "local:sha256:" + "a" * 64):
+            with self.subTest(ref=non_pullable), tempfile.TemporaryDirectory() as tmp:
+                path=self.manifest(Path(tmp)); payload=json.loads(path.read_text())
+                payload["service_images"]["api"]=non_pullable; path.write_text(json.dumps(payload))
+                events=[]
+                with self.assertRaisesRegex(ValueError,"immutable"):
+                    run_safe_sequence(path,["api","storefront","admin"],'guard "$LAST_SUCCESSFUL_MANIFEST"','migration "$PRE_ROLLOUT_SERVICES"',"rollout","health","rollback $LAST_GOOD_SERVICE_IMAGES_JSON",
+                                      lambda *a,**k: events.append(a) or Result())
+                self.assertEqual([],events)
 
     def test_failed_rollback_requires_operator_recovery(self):
         with tempfile.TemporaryDirectory() as tmp:

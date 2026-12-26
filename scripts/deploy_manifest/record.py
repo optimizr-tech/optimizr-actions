@@ -72,6 +72,29 @@ def _split_services(raw: str) -> list[str]:
     return list(dict.fromkeys(services))
 
 
+def _active_compose_services(raw: str) -> list[str]:
+    """Return active Compose service names from `docker compose config --format json`."""
+    try:
+        parsed = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise CollectionError("Compose configuration output is invalid JSON") from exc
+    if not isinstance(parsed, dict):
+        raise CollectionError("Compose configuration output must be a JSON object")
+    services_map = parsed.get("services")
+    if services_map is None:
+        return []
+    if not isinstance(services_map, dict):
+        raise CollectionError("Compose configuration services must be a JSON object")
+    if len(services_map) > 100:
+        raise CollectionError("services exceeds 100 entries")
+    names: list[str] = []
+    for name in services_map:
+        if not isinstance(name, str) or not _SERVICE_RE.fullmatch(name):
+            raise CollectionError("services contains an invalid Compose service name")
+        names.append(name)
+    return names
+
+
 def _parse_compose_ps_output(raw: str) -> list[dict[str, Any]]:
     """Accept Compose's JSON array and newline-delimited JSON output forms."""
     if not raw.strip():
@@ -135,9 +158,9 @@ def collect_state(
 
     selected_services = _split_services(services)
     if not selected_services:
-        completed = runner([*compose_prefix, "config", "--services"], cwd=deploy_root)
+        completed = runner([*compose_prefix, "config", "--format", "json"], cwd=deploy_root)
         if completed.returncode == 0:
-            selected_services = _split_services(completed.stdout)
+            selected_services = _active_compose_services(completed.stdout)
 
     image_refs: list[str] = []
     completed = runner([*compose_prefix, "config", "--images"], cwd=deploy_root)
@@ -230,20 +253,26 @@ def collect_service_images(
         if not re.fullmatch(r"sha256:[0-9a-f]{64}", image_id):
             raise CollectionError(f"service {service} has no immutable running image ID")
         result = runner([*prefix, "image", "inspect", "--format", "{{json .RepoDigests}}", image_id], cwd=root)
+        if result.returncode != 0:
+            if require_complete:
+                raise CollectionError(f"service {service} has no repository digest metadata")
+            continue
         try:
             repo_digests = json.loads(result.stdout)
         except json.JSONDecodeError as exc:
             raise CollectionError(f"service {service} image digest metadata is invalid") from exc
-        if result.returncode != 0 or not isinstance(repo_digests, list):
-            if require_complete:
-                raise CollectionError(f"service {service} has no repository digest metadata")
-            continue
+        if repo_digests is None:
+            repo_digests = []
+        if not isinstance(repo_digests, list):
+            raise CollectionError(f"service {service} image digest metadata is invalid")
         digest = next((item for item in repo_digests
                        if isinstance(item, str) and re.fullmatch(r"[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}", item)), None)
         if digest is None:
-            if require_complete:
-                raise CollectionError(f"service {service} has no repository digest metadata")
-            continue
+            if compose_override_file:
+                if require_complete:
+                    raise CollectionError(f"service {service} has no repository digest metadata")
+                continue
+            digest = f"local:{image_id}"
         if service in found and found_image_ids[service] != image_id:
             raise CollectionError(f"service {service} has divergent running image IDs")
         if service in found and found[service] != digest:
@@ -294,6 +323,8 @@ def main(argv: list[str] | None = None) -> int:
             services=args.services,
             docker_mode=args.docker_mode,
         )
+        if args.status == "success" and not services:
+            raise CollectionError("Compose configuration has no active services")
         service_images = collect_service_images(
             deploy_path=args.deploy_path, compose_file=args.compose_file,
             compose_override_file=args.compose_override_file, services=services,
