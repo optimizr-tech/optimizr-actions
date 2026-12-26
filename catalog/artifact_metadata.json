@@ -444,6 +444,14 @@
       "evidence": "Status aggregation of caller metadata and validation job results",
       "examples": ["uses: optimizr-tech/optimizr-actions/.github/workflows/_ci-status-gate.yml@<immutable-commit-sha>"],
       "known_limitations": "Status-only contract; caller controls supplied job results. A passing skipped PR suite is not candidate execution evidence or a release attestation."
+    },
+    ".github/workflows/_lighthouse.yml": {
+      "category": "test",
+      "runner": ["self-hosted-persistent"],
+      "trust_boundary": "trusted-push",
+      "evidence": "Private read-only Lighthouse reports and aggregate page measurements",
+      "examples": ["uses: optimizr-tech/optimizr-actions/.github/workflows/_lighthouse.yml@v1"],
+      "known_limitations": "Requires a private consumer repository and read-only public targets or local synthetic builds; measurements do not gate PRs or deployments"
     }
   }
 }
