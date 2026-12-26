@@ -57,11 +57,16 @@ To prevent scheduled host Docker cleanup (`ops-daily-cleanup` /
 `runner-docker-cleanup`) from untagging or pruning images pulled or built mid-deploy,
 both VPS deploy reusables also hold a shared `flock -s` lock on the optional
 `host_cleanup_lock_path` input (default `/var/lib/optimizr/runner-cleanup/cleanup.lock`)
-from before image pull/build until an `if: always()` release step at the end of
-the job. Parallel deploys share the lock without blocking each other, while
-exclusive host cleanup (`flock -n`) skips while any deploy holds it. If `flock`
+from before image pull/build until an `if: always()` release step after
+deployment-manifest recording. Parallel deploys share the lock without blocking
+each other, while exclusive host cleanup (`flock -n`) skips while any deploy
+holds it. After a job releases its own shared lock, `docker-prune-safe` runs global
+Docker prune only if it acquires a non-blocking exclusive lock (`flock -x -n`)
+on `host_cleanup_lock_path`; if another deploy or host cleanup is active, global
+prune is skipped with a `::notice::` without failing the deploy, while any deploy
+starting during an active prune waits on `flock -s -w`. If `flock`
 is unavailable, `host_cleanup_lock_path` is empty, the lock directory does not
-exist or is not writable, or the bounded 600s wait expires, the step emits a
+exist or is not writable, or the bounded 600s wait expires, the acquire step emits a
 `::warning::` and continues without failing the deploy. Rollback: pass
 `host_cleanup_lock_path: ""` from a caller or revert the lock acquire/release
 steps in `_vps-self-hosted-deploy.yml` and `_vps-monorepo-deploy.yml`.

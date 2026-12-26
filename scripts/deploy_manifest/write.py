@@ -17,6 +17,7 @@ _MAX_SCALAR_LENGTH = 512
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
+_LOCAL_IMAGE_ID_RE = re.compile(r"^local:sha256:[0-9a-f]{64}$")
 _SAFE_SEGMENT_RE = re.compile(r"[^0-9A-Za-z._-]")
 _SECRET_VALUE_PATTERNS = (
     re.compile(
@@ -203,8 +204,12 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
     for service, digest in service_images.items():
         if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
             raise ValueError("service_images contains an invalid service")
-        if not isinstance(digest, str) or not _REPO_DIGEST_RE.fullmatch(digest):
-            raise ValueError("service_images requires pullable repository digests")
+        if not isinstance(digest, str) or not (
+            _REPO_DIGEST_RE.fullmatch(digest) or _LOCAL_IMAGE_ID_RE.fullmatch(digest)
+        ):
+            raise ValueError(
+                "service_images requires pullable repository digests or local:sha256 image IDs"
+            )
     if (
         config.status == "success"
         and config.service_images is not None

@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import datetime as dt
-from contextlib import redirect_stdout
+from contextlib import ExitStack, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.deploy_manifest.write import ManifestConfig, main as writer_main, write_manifest
 
@@ -117,6 +119,33 @@ class DeployManifestWriterTests(unittest.TestCase):
         payload = json.loads(result.manifest_path.read_text(encoding="utf-8"))
         self.assertEqual("success", payload["status"])
         self.assertEqual({}, payload["service_images"])
+
+    def test_accepts_explicit_local_image_ids_and_rejects_unmarked_or_fake_digests(self) -> None:
+        local_mapping = {
+            "api": "local:sha256:" + "c" * 64,
+            "minio": "ghcr.io/example/minio@sha256:" + "d" * 64,
+        }
+        with ExitStack() as stack:
+            if os.name == "nt":
+                stack.enter_context(
+                    patch(
+                        "scripts.deploy_manifest.write._atomic_write",
+                        side_effect=lambda path, content: path.write_bytes(content),
+                    )
+                )
+            result = write_manifest(self.config(service_images=local_mapping))
+
+        payload = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(local_mapping, payload["service_images"])
+
+        for invalid_ref in ("sha256:" + "c" * 64, "local:latest", "local:sha256:short"):
+            with self.subTest(ref=invalid_ref), self.assertRaisesRegex(ValueError, "service_images"):
+                write_manifest(
+                    self.config(
+                        run_id="next",
+                        service_images={"api": invalid_ref, "minio": local_mapping["minio"]},
+                    )
+                )
 
     def test_writer_cli_rejects_missing_service_and_preserves_last_good(self) -> None:
         mapping = {
