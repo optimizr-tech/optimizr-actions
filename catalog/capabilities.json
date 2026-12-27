@@ -106,7 +106,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "04a19ddd7e24b914f2fdcb0e9d932acd1ac9fb393d7f7b6329a6b732526ce31b",
+      "source_sha256": "f7303a1596d7d9e223f5089eb8775d35b70cdd9e0920f8e3e64543be0fd1a566",
       "trust_boundary": "trusted-push"
     },
     {
@@ -926,6 +926,31 @@
     },
     {
       "category": "deploy",
+      "evidence": "Required artifact upload with three bounded attempts and a blocking final result",
+      "examples": [
+        "uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries"
+      ],
+      "inputs": {
+        "artifact_name": "",
+        "if_no_files_found": "",
+        "path": "",
+        "retention_days": ""
+      },
+      "kind": "action",
+      "known_limitations": "Uses overwrite for same-name retries; all failed attempts keep the caller job failed",
+      "maturity": "stable-v1",
+      "metadata_status": "classified",
+      "outputs": {},
+      "path": ".github/actions/upload-artifact-with-retries/action.yml",
+      "permissions": {},
+      "runner": [
+        "self-hosted-persistent"
+      ],
+      "source_sha256": "3bad78f742ec5d6c952a2b39a5bf0aa46b46fe4cee2ba91f7ed8bf82d9203542",
+      "trust_boundary": "trusted-push"
+    },
+    {
+      "category": "deploy",
       "evidence": "Fail-closed confirmation that required secrets and vars exist before env injection",
       "examples": [],
       "inputs": {
@@ -1069,6 +1094,7 @@
         "retention": "",
         "rollback_of": "",
         "run_id": "",
+        "service_images_json": "",
         "services_json": "",
         "status": "",
         "workflow": ""
@@ -1088,7 +1114,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "c0761276a12f032eb402d47f36671857606b16df13e41d02be671d550a4e1384",
+      "source_sha256": "13fec972c44104e1726dd5fcfcec02f1ed105adcc4b1e558abe8b4bb485bc6d0",
       "trust_boundary": "trusted-push"
     },
     {
@@ -1293,7 +1319,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "c3b0bd83a2000db843fc50a7a4625a8e73ea1fd604665c01ee5fbd7de51c7753",
+      "source_sha256": "c0ca10afde64b7ceae6952374434488a17750f9e338cf8b7c2028c651fd16da7",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2437,13 +2463,20 @@
         "image_age_threshold": "",
         "post_deploy_commands": "",
         "pre_deploy_commands": "",
+        "pre_rollout_migration_command": "",
         "prebuilt_compose_file": "",
         "prebuilt_images_json": "",
         "registry": "",
         "registry_auth_mode": "",
         "release_manifest_json": "",
+        "rollback_compatibility_guard_command": "",
         "run_prune": "",
         "runner_label": "",
+        "safe_health_command": "",
+        "safe_pre_rollout_enabled": "",
+        "safe_pre_rollout_services": "",
+        "safe_rollback_command": "",
+        "safe_rollout_command": "",
         "security_db_max_age_hours": "",
         "security_exceptions_file": "",
         "security_ignore_unfixed": "",
@@ -2475,7 +2508,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "86fddae60005e5d58ba1e4113884e7d78c1e3a15b59f01127e3e34c6544fa043",
+      "source_sha256": "9b7729921917bc2b233f0112aca1932f4812a3d9d2e385d0a028966b6ea61752",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2544,7 +2577,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "e89788b6b75c402a6e817120a8b8337f1d7c4620e5a1013818d0b51a18242a3f",
+      "source_sha256": "0c406837f0880a8d50e8324dbb57f1acbdd6fc0904c409462bec72d2a277da4a",
       "trust_boundary": "trusted-push"
     },
     {

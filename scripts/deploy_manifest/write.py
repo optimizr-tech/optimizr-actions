@@ -16,6 +16,8 @@ _SCHEMA_VERSION = "1.0"
 _MAX_SCALAR_LENGTH = 512
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
+_REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
+_LOCAL_IMAGE_ID_RE = re.compile(r"^local:sha256:[0-9a-f]{64}$")
 _SAFE_SEGMENT_RE = re.compile(r"[^0-9A-Za-z._-]")
 _SECRET_VALUE_PATTERNS = (
     re.compile(
@@ -51,6 +53,7 @@ class ManifestConfig:
     services: Sequence[str]
     images: Sequence[dict[str, str]]
     healthchecks: Sequence[dict[str, str]]
+    service_images: dict[str, str] | None = None
     migration_result: str = "not-reported"
     optional_build_result: str = "not-reported"
     rollback_of: str | None = None
@@ -197,6 +200,22 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
 
     services = _validate_services(config.services)
     images = _validate_images(config.images)
+    service_images = config.service_images or {}
+    for service, digest in service_images.items():
+        if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
+            raise ValueError("service_images contains an invalid service")
+        if not isinstance(digest, str) or not (
+            _REPO_DIGEST_RE.fullmatch(digest) or _LOCAL_IMAGE_ID_RE.fullmatch(digest)
+        ):
+            raise ValueError(
+                "service_images requires pullable repository digests or local:sha256 image IDs"
+            )
+    if (
+        config.status == "success"
+        and config.service_images is not None
+        and set(service_images) != set(services)
+    ):
+        raise ValueError("successful manifest requires an immutable image mapping for every service")
     healthchecks = _validate_healthchecks(config.healthchecks)
 
     now = config.now or dt.datetime.now(dt.timezone.utc)
@@ -220,6 +239,7 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
         "runner_name": runner_name,
         "services": services,
         "images": images,
+        "service_images": service_images,
         "healthchecks": healthchecks,
         "migration_result": config.migration_result,
         "optional_build_result": config.optional_build_result,
@@ -272,6 +292,18 @@ def _parse_json_list(name: str, raw: str) -> list[Any]:
     return value
 
 
+def _parse_service_images(raw: str | None) -> dict[str, str] | None:
+    if raw is None:
+        return None
+    try:
+        value = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise ValueError("service_images_json must be valid JSON") from exc
+    if not isinstance(value, dict):
+        raise ValueError("service_images_json must be a JSON object")
+    return value
+
+
 def _environment_default(name: str, fallback: str = "unknown") -> str:
     return os.environ.get(name) or fallback
 
@@ -289,6 +321,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--actor", default=_environment_default("GITHUB_ACTOR"))
     parser.add_argument("--runner-name", default=_environment_default("RUNNER_NAME"))
     parser.add_argument("--services-json", default="[]")
+    parser.add_argument("--service-images-json")
     parser.add_argument("--images-json", default="[]")
     parser.add_argument("--healthchecks-json", default="[]")
     parser.add_argument(
@@ -317,6 +350,7 @@ def main(argv: list[str] | None = None) -> int:
         actor=args.actor,
         runner_name=args.runner_name,
         services=_parse_json_list("services_json", args.services_json),
+        service_images=_parse_service_images(args.service_images_json),
         images=_parse_json_list("images_json", args.images_json),
         healthchecks=_parse_json_list("healthchecks_json", args.healthchecks_json),
         migration_result=args.migration_result,

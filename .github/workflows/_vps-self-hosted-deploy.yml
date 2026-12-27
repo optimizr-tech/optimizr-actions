@@ -1129,24 +1129,38 @@ jobs:
           compose_cmd logs --tail=50 >&2 || true
           exit 1
 
+      - name: Validate artifact retry helper checkout path
+        id: artifact-retry-helper-path
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          helper_path="$GITHUB_WORKSPACE/.optimizr-actions-upload-helper"
+          if [ -e "$helper_path" ] || [ -L "$helper_path" ]; then
+            echo "::error::Artifact retry helper checkout path already exists" >&2
+            exit 1
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout coherent artifact retry helper
+        if: always() && steps.artifact-retry-helper-path.outputs.available == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-upload-helper
+          sparse-checkout: .github/actions/upload-artifact-with-retries
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Upload security evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries
         with:
-          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          artifact_name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
           path: artifacts/security-gate
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Cleanup runner and Docker leftovers
-        if: always() && inputs.run_prune
-        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
-        with:
-          image_age_threshold: ${{ inputs.image_age_threshold }}
-          docker_mode: ${{ inputs.docker_mode }}
-          # This reusable runs only on the trusted VPS lane. Keep the
-          # host-wide operation explicit because the daemon is shared.
-          allow_global_prune: true
+          if_no_files_found: error
+          retention_days: '30'
 
       - name: Clean registry authentication state
         if: always() && inputs.deployment_mode == 'prebuilt-images' && inputs.registry_auth_mode != 'anonymous'
@@ -1297,7 +1311,7 @@ jobs:
               pkill -TERM -P "$holder_pid" 2>/dev/null || true
               kill -TERM "$holder_pid" 2>/dev/null || true
               for _ in 1 2 3 4; do
-                if ! kill -0 "$holder_pid" 2>/dev/null; then
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
                   break
                 fi
                 sleep 0.5
@@ -1305,6 +1319,24 @@ jobs:
               kill -KILL -- -"$holder_pid" 2>/dev/null || true
               pkill -KILL -P "$holder_pid" 2>/dev/null || true
               kill -KILL "$holder_pid" 2>/dev/null || true
+              for _ in 1 2 3 4; do
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 0.2
+              done
             fi
           fi
           rm -f -- "$pid_file" "$ready_file"
+
+      - name: Cleanup runner and Docker leftovers
+        if: always() && inputs.run_prune
+        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
+        env:
+          HOST_CLEANUP_LOCK_PATH: ${{ inputs.host_cleanup_lock_path }}
+        with:
+          image_age_threshold: ${{ inputs.image_age_threshold }}
+          docker_mode: ${{ inputs.docker_mode }}
+          # This reusable runs only on the trusted VPS lane. Keep the
+          # host-wide operation explicit because the daemon is shared.
+          allow_global_prune: true

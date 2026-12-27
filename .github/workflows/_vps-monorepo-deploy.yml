@@ -89,6 +89,41 @@ on:
         required: false
         type: string
         default: ""
+      safe_pre_rollout_enabled:
+        description: Opt in to last-good-manifest guarded pre-rollout migration
+        required: false
+        type: boolean
+        default: false
+      safe_pre_rollout_services:
+        description: Exact changed stateless services covered by the migration
+        required: false
+        type: string
+        default: ""
+      pre_rollout_migration_command:
+        description: Caller-owned migration command using candidate images
+        required: false
+        type: string
+        default: ""
+      rollback_compatibility_guard_command:
+        description: Caller-owned fail-closed check for schema 0064 and revocation-aware last-good images
+        required: false
+        type: string
+        default: ""
+      safe_rollout_command:
+        description: Caller-owned Compose candidate rollout command for safe pre-rollout mode
+        required: false
+        type: string
+        default: ""
+      safe_health_command:
+        description: Caller-owned health and smoke verification command
+        required: false
+        type: string
+        default: ""
+      safe_rollback_command:
+        description: Caller-owned rollback command consuming LAST_GOOD_SERVICE_IMAGES_JSON
+        required: false
+        type: string
+        default: ""
       health_timeout:
         description: Seconds to wait for the primary container to become healthy
         required: false
@@ -1084,8 +1119,88 @@ jobs:
             exit 1
           fi
 
+      - name: Checkout safe pre-rollout implementation
+        if: inputs.safe_pre_rollout_enabled
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-pre-rollout
+          persist-credentials: false
+
+      - name: Guard, migrate, rollout, verify health and recover
+        if: inputs.safe_pre_rollout_enabled
+        shell: bash
+        env:
+          DEPLOY_PATH: ${{ env.DEPLOY_PATH }}
+          PRE_ROLLOUT_SERVICES: ${{ inputs.safe_pre_rollout_services }}
+          ROLLBACK_GUARD: ${{ inputs.rollback_compatibility_guard_command }}
+          MIGRATION_COMMAND: ${{ inputs.pre_rollout_migration_command }}
+          ROLLOUT_COMMAND: ${{ inputs.safe_rollout_command }}
+          HEALTH_COMMAND: ${{ inputs.safe_health_command }}
+          POST_DEPLOY_COMMANDS: ${{ inputs.post_deploy_commands }}
+          ROLLBACK_COMMAND: ${{ inputs.safe_rollback_command }}
+          VOLUME_MANIFEST: ${{ steps.validate-volume-contract.outputs.manifest_path }}
+          VOLUME_HELPER_SCRIPT: ${{ steps.stage-volume-helper.outputs.script_path }}
+          DOCKER_CONFIG_DIR: ${{ runner.temp }}/optimizr-ghcr-docker-config
+          REGISTRY_AUTH_MODE: ${{ inputs.registry_auth_mode }}
+          DEPLOYMENT_MODE: ${{ inputs.deployment_mode }}
+          CONTAINER_NAME: ${{ env.CONTAINER_NAME }}
+          HEALTH_TIMEOUT: ${{ inputs.health_timeout }}
+        run: |
+          set -euo pipefail
+          [ -n "$PRE_ROLLOUT_SERVICES" ] && [ -n "$ROLLBACK_GUARD" ] && [ -n "$MIGRATION_COMMAND" ] && \
+            [ -n "$ROLLOUT_COMMAND" ] && [ -n "$HEALTH_COMMAND" ] && [ -n "$ROLLBACK_COMMAND" ] || {
+            echo "::error::safe pre-rollout requires services, guard, migration, rollout, health, and rollback commands" >&2
+            exit 2
+          }
+          if [ "$DEPLOYMENT_MODE" = prebuilt-images ] && [ "$REGISTRY_AUTH_MODE" != anonymous ]; then
+            export DOCKER_CONFIG="$DOCKER_CONFIG_DIR"
+          fi
+          HEALTH_CHECKS_JSON="$(python3 - <<'PY'
+          import json
+          import os
+
+          checks = [os.environ["HEALTH_COMMAND"]]
+          if os.environ.get("VOLUME_MANIFEST"):
+              checks.append('cd "$DEPLOY_PATH" && python3 "$VOLUME_HELPER_SCRIPT" probe')
+          checks.append('''elapsed=0
+          while [ "$elapsed" -lt "$HEALTH_TIMEOUT" ]; do
+            status="$(docker_cmd inspect -f '{{.State.Health.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo 'not found')"
+            if [ "$status" = healthy ]; then
+              exit 0
+            fi
+            if [ "$status" = 'not found' ] || [ -z "$status" ]; then
+              docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+              exit 1
+            fi
+            sleep 5
+            elapsed=$((elapsed + 5))
+          done
+          docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+          exit 1''')
+          if os.environ.get("POST_DEPLOY_COMMANDS", "").strip():
+              checks.append(os.environ["POST_DEPLOY_COMMANDS"])
+          checks.append('''for _ in 1 2 3; do
+            running="$(docker_cmd inspect -f '{{.State.Running}}' "$CONTAINER_NAME" 2>/dev/null || echo false)"
+            health="$(docker_cmd inspect -f '{{.State.Health.Status}}' "$CONTAINER_NAME" 2>/dev/null || echo none)"
+            if [ "$running" = true ] && [ "$health" = healthy ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
+          exit 1''')
+          print(json.dumps(checks))
+          PY
+          )"
+          python3 .optimizr-actions-pre-rollout/scripts/deploy_manifest/pre_rollout.py \
+            "$DEPLOY_PATH/.deploy-manifests/last-successful.json" \
+            "$PRE_ROLLOUT_SERVICES" "$ROLLBACK_GUARD" "$MIGRATION_COMMAND" \
+            "$ROLLOUT_COMMAND" "$HEALTH_CHECKS_JSON" "$ROLLBACK_COMMAND"
+
       - name: Roll out services
-        if: inputs.services_up != ''
+        if: ${{ inputs.services_up != '' && !inputs.safe_pre_rollout_enabled }}
         shell: bash
         env:
           COMPOSE_UP_FLAGS: ${{ inputs.compose_up_flags }}
@@ -1105,7 +1220,7 @@ jobs:
           compose_cmd up -d "${up_flags[@]}" ${{ inputs.services_up }}
 
       - name: Probe configured volume writes
-        if: steps.validate-volume-contract.outputs.manifest_path != ''
+        if: steps.validate-volume-contract.outputs.manifest_path != '' && !inputs.safe_pre_rollout_enabled
         shell: bash
         env:
           DOCKER_CONFIG_DIR: ${{ runner.temp }}/optimizr-ghcr-docker-config
@@ -1121,6 +1236,7 @@ jobs:
           python3 "$VOLUME_HELPER_SCRIPT" probe
 
       - name: Wait for healthcheck
+        if: ${{ !inputs.safe_pre_rollout_enabled }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1142,13 +1258,14 @@ jobs:
           exit 1
 
       - name: Post-deploy commands
-        if: inputs.post_deploy_commands != ''
+        if: inputs.post_deploy_commands != '' && !inputs.safe_pre_rollout_enabled
         shell: bash
         run: |
           set -euo pipefail
           ${{ inputs.post_deploy_commands }}
 
       - name: Verify deployment
+        if: ${{ !inputs.safe_pre_rollout_enabled }}
         shell: bash
         run: |
           set -euo pipefail
@@ -1163,24 +1280,38 @@ jobs:
           docker_cmd logs --tail=50 "$CONTAINER_NAME" >&2 || true
           exit 1
 
+      - name: Validate artifact retry helper checkout path
+        id: artifact-retry-helper-path
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          helper_path="$GITHUB_WORKSPACE/.optimizr-actions-upload-helper"
+          if [ -e "$helper_path" ] || [ -L "$helper_path" ]; then
+            echo "::error::Artifact retry helper checkout path already exists" >&2
+            exit 1
+          fi
+          echo "available=true" >> "$GITHUB_OUTPUT"
+
+      - name: Checkout coherent artifact retry helper
+        if: always() && steps.artifact-retry-helper-path.outputs.available == 'true'
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
+          path: .optimizr-actions-upload-helper
+          sparse-checkout: .github/actions/upload-artifact-with-retries
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+
       - name: Upload security evidence
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        uses: ./.optimizr-actions-upload-helper/.github/actions/upload-artifact-with-retries
         with:
-          name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
+          artifact_name: security-gate-${{ inputs.service_name }}-${{ github.run_id }}
           path: artifacts/security-gate
-          if-no-files-found: error
-          retention-days: 30
-
-      - name: Cleanup runner and Docker leftovers
-        if: always() && inputs.run_prune
-        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
-        with:
-          image_age_threshold: ${{ inputs.image_age_threshold }}
-          docker_mode: ${{ inputs.docker_mode }}
-          # This reusable runs only on the trusted VPS lane. Keep the
-          # host-wide operation explicit because the daemon is shared.
-          allow_global_prune: true
+          if_no_files_found: error
+          retention_days: '30'
 
       - name: Clean registry authentication state
         if: always() && inputs.deployment_mode == 'prebuilt-images' && inputs.registry_auth_mode != 'anonymous'
@@ -1332,7 +1463,7 @@ jobs:
               pkill -TERM -P "$holder_pid" 2>/dev/null || true
               kill -TERM "$holder_pid" 2>/dev/null || true
               for _ in 1 2 3 4; do
-                if ! kill -0 "$holder_pid" 2>/dev/null; then
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
                   break
                 fi
                 sleep 0.5
@@ -1340,6 +1471,24 @@ jobs:
               kill -KILL -- -"$holder_pid" 2>/dev/null || true
               pkill -KILL -P "$holder_pid" 2>/dev/null || true
               kill -KILL "$holder_pid" 2>/dev/null || true
+              for _ in 1 2 3 4; do
+                if ! kill -0 "$holder_pid" 2>/dev/null && ! kill -0 -- -"$holder_pid" 2>/dev/null; then
+                  break
+                fi
+                sleep 0.2
+              done
             fi
           fi
           rm -f -- "$pid_file" "$ready_file"
+
+      - name: Cleanup runner and Docker leftovers
+        if: always() && inputs.run_prune
+        uses: optimizr-tech/optimizr-actions/.github/actions/docker-prune-safe@v1
+        env:
+          HOST_CLEANUP_LOCK_PATH: ${{ inputs.host_cleanup_lock_path }}
+        with:
+          image_age_threshold: ${{ inputs.image_age_threshold }}
+          docker_mode: ${{ inputs.docker_mode }}
+          # This reusable runs only on the trusted VPS lane. Keep the
+          # host-wide operation explicit because the daemon is shared.
+          allow_global_prune: true

@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import datetime as dt
+from contextlib import ExitStack, redirect_stdout
+import io
 import json
+import os
 from pathlib import Path
 import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from scripts.deploy_manifest.write import ManifestConfig, write_manifest
+from scripts.deploy_manifest.write import ManifestConfig, main as writer_main, write_manifest
 
 
 UTC = dt.timezone.utc
@@ -35,6 +39,10 @@ class DeployManifestWriterTests(unittest.TestCase):
             "actor": "deploy-bot",
             "runner_name": "cdn-runner",
             "services": ["api", "minio"],
+            "service_images": {
+                service: f"ghcr.io/example/{service}@sha256:{digest * 64}"
+                for service, digest in (("api", "c"), ("minio", "d"))
+            },
             "images": [
                 {
                     "image": "ghcr.io/optimizr-tech/optimizr-cdn-api",
@@ -74,6 +82,9 @@ class DeployManifestWriterTests(unittest.TestCase):
 
         failure = self.config(
             status="failure",
+            service_images={
+                "api": "ghcr.io/example/api@sha256:" + "c" * 64,
+            },
             healthchecks=[{"name": "api", "status": "failed", "target": "optimizr-cdn-api"}],
             now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
         )
@@ -82,6 +93,103 @@ class DeployManifestWriterTests(unittest.TestCase):
         self.assertEqual(original, second.last_successful_path.read_text(encoding="utf-8"))
         failed_payload = json.loads(second.manifest_path.read_text(encoding="utf-8"))
         self.assertEqual("failure", failed_payload["status"])
+        self.assertEqual({"api": "ghcr.io/example/api@sha256:" + "c" * 64}, failed_payload["service_images"])
+
+    def test_success_requires_complete_service_image_mapping_before_writing(self) -> None:
+        first = write_manifest(self.config())
+        original = first.last_successful_path.read_bytes()
+
+        for mapping in (
+            {"api": "ghcr.io/example/api@sha256:" + "c" * 64},
+            {},
+        ):
+            with self.subTest(mapping=mapping), self.assertRaisesRegex(ValueError, "every service"):
+                write_manifest(
+                    self.config(
+                        service_images=mapping,
+                        now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+                    )
+                )
+
+        self.assertEqual(original, first.last_successful_path.read_bytes())
+
+    def test_legacy_success_without_service_images_preserves_v1_writer_behavior(self) -> None:
+        result = write_manifest(self.config(service_images=None))
+
+        payload = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual("success", payload["status"])
+        self.assertEqual({}, payload["service_images"])
+
+    def test_accepts_explicit_local_image_ids_and_rejects_unmarked_or_fake_digests(self) -> None:
+        local_mapping = {
+            "api": "local:sha256:" + "c" * 64,
+            "minio": "ghcr.io/example/minio@sha256:" + "d" * 64,
+        }
+        with ExitStack() as stack:
+            if os.name == "nt":
+                stack.enter_context(
+                    patch(
+                        "scripts.deploy_manifest.write._atomic_write",
+                        side_effect=lambda path, content: path.write_bytes(content),
+                    )
+                )
+            result = write_manifest(self.config(service_images=local_mapping))
+
+        payload = json.loads(result.manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(local_mapping, payload["service_images"])
+
+        for invalid_ref in ("sha256:" + "c" * 64, "local:latest", "local:sha256:short"):
+            with self.subTest(ref=invalid_ref), self.assertRaisesRegex(ValueError, "service_images"):
+                write_manifest(
+                    self.config(
+                        run_id="next",
+                        service_images={"api": invalid_ref, "minio": local_mapping["minio"]},
+                    )
+                )
+
+    def test_writer_cli_rejects_missing_service_and_preserves_last_good(self) -> None:
+        mapping = {
+            "api": "ghcr.io/example/api@sha256:" + "c" * 64,
+            "minio": "ghcr.io/example/minio@sha256:" + "d" * 64,
+        }
+        common_args = [
+            "--deploy-path", str(self.deploy_path),
+            "--services-json", '["api","minio"]',
+            "--status", "success",
+        ]
+        output = io.StringIO()
+        with redirect_stdout(output):
+            self.assertEqual(0, writer_main([
+                *common_args,
+                "--service-images-json", json.dumps(mapping),
+            ]))
+        last_successful = self.deploy_path / ".deploy-manifests" / "last-successful.json"
+        original = last_successful.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "every service"):
+            writer_main([
+                *common_args,
+                "--run-id", "next-run",
+                "--service-images-json", json.dumps({"api": mapping["api"]}),
+            ])
+
+        self.assertEqual(original, last_successful.read_bytes())
+
+    def test_writer_cli_omission_preserves_legacy_contract_but_explicit_empty_fails(self) -> None:
+        args = [
+            "--deploy-path", str(self.deploy_path),
+            "--services-json", '["api"]',
+            "--status", "success",
+        ]
+        with redirect_stdout(io.StringIO()):
+            self.assertEqual(0, writer_main(args))
+        last_successful = self.deploy_path / ".deploy-manifests" / "last-successful.json"
+        original = last_successful.read_bytes()
+
+        with self.assertRaisesRegex(ValueError, "every service"):
+            writer_main([*args, "--run-id", "next-run", "--service-images-json", "{}"])
+
+        self.assertEqual(original, last_successful.read_bytes())
 
     def test_permissions_are_restricted(self) -> None:
         result = write_manifest(self.config())

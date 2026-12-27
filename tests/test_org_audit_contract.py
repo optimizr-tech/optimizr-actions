@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 import unittest
 
@@ -73,7 +74,11 @@ class OrgAuditContractTests(unittest.TestCase):
             public_job.index("Verify public audit artifact upload"),
         )
         self.assertIn("needs: [public-report]", issue_job)
-        self.assertIn("if: needs.public-report.result == 'success'", issue_job)
+        self.assertIn(
+            "if: github.ref == 'refs/heads/main' && "
+            "needs.public-report.result == 'success'",
+            issue_job,
+        )
         self.assertIn("ORG_AUDIT_REPOSITORIES//[[:space:],]/", private_config)
         self.assertIn("ORG_AUDIT_TOKEN//[[:space:]]/", private_config)
         self.assertIn("ORG_AUDIT_ISSUE_REF//[[:space:]]/", private_config)
@@ -81,12 +86,26 @@ class OrgAuditContractTests(unittest.TestCase):
         self.assertIn("--issue-ref-env ORG_AUDIT_ISSUE_REF", issue_job)
         self.assertIn("--issue-token-env ORG_AUDIT_ISSUE_TOKEN", issue_job)
 
-    def test_public_job_is_read_only_hosted_and_uploads_only_public_report(self):
+    def test_manual_audit_jobs_are_read_only_main_only_and_use_trusted_runner(self):
         text = (ROOT / ".github/workflows/org-adoption-audit.yml").read_text()
-        self.assertIn("schedule:", text)
-        self.assertIn("workflow_dispatch:", text)
-        self.assertIn("runs-on: ubuntu-latest", text)
+        triggers = text.split("permissions:", 1)[0]
+        events = re.findall(r"(?m)^  ([a-z_]+):$", triggers)
+        self.assertEqual(events, ["workflow_dispatch"])
         self.assertIn("permissions:\n  contents: read", text)
+        public_job = text.split("  public-report:\n", 1)[1].split(
+            "\n  private-issue-report:", 1
+        )[0]
+        issue_job = text.split("  private-issue-report:\n", 1)[1]
+        trusted_runner = "runs-on: [self-hosted, Linux, local-docker]"
+        self.assertIn("if: github.ref == 'refs/heads/main'", public_job)
+        self.assertIn(trusted_runner, public_job)
+        self.assertIn(
+            "if: github.ref == 'refs/heads/main' && "
+            "needs.public-report.result == 'success'",
+            issue_job,
+        )
+        self.assertIn(trusted_runner, issue_job)
+        self.assertNotIn("ubuntu-latest", public_job + issue_job)
         self.assertIn("ORG_AUDIT_REPOSITORIES", text)
         self.assertIn("ORG_AUDIT_TOKEN", text)
         self.assertIn("--public", text)
@@ -95,7 +114,8 @@ class OrgAuditContractTests(unittest.TestCase):
             text,
             r"private-issue-report:\n    name: .*\n"
             r"    needs: \[public-report\]\n"
-            r"    if: needs\.public-report\.result == 'success'",
+            r"    if: github\.ref == 'refs/heads/main' && "
+            r"needs\.public-report\.result == 'success'",
         )
         self.assertIn("ORG_AUDIT_RUN_URL", text)
         self.assertIn("--run-url-env ORG_AUDIT_RUN_URL", text)
@@ -108,6 +128,38 @@ class OrgAuditContractTests(unittest.TestCase):
         self.assertIn("actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1", text)
         self.assertIn("actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a", text)
         self.assertNotIn("git clone", text)
+
+    def test_schedule_reactivation_requires_secrets_and_group_authorization(self):
+        workflow = (ROOT / ".github/workflows/org-adoption-audit.yml").read_text()
+        docs = (ROOT / "docs/ORG_ADOPTION_AUDIT.md").read_text()
+        triggers = workflow.split("permissions:", 1)[0]
+
+        self.assertIn("workflow_dispatch:", triggers)
+        self.assertNotIn("schedule:", triggers)
+        self.assertIn("schedule remains paused", docs)
+        self.assertIn("all four GitHub Actions secrets are present", docs)
+        self.assertIn("runner group 8", docs)
+        self.assertIn("org-adoption-audit.yml@refs/heads/main", docs)
+        self.assertIn("The schedule remains paused until", docs)
+        self.assertIn("restore the cron trigger in a reviewed change", docs)
+        self.assertIn("28 December 2026, 07:17 BRT", docs)
+        self.assertIn("Opening a draft does not change `main`", docs)
+        self.assertIn("1–100 unique `owner/name` entries", docs)
+        self.assertIn("Metadata: read-only", docs)
+        self.assertIn("Contents: read-only", docs)
+        self.assertIn("Issues: read and write", docs)
+        self.assertIn("example-org/audit-hub#42", docs)
+        self.assertIn("GitHub grants this permission at repository scope; it cannot restrict the token to one issue.", docs)
+        self.assertIn("The script uses `ORG_AUDIT_ISSUE_REF` to select and update only that configured issue", docs)
+        self.assertIn("the token itself can read and write issues throughout its selected repository", docs)
+        self.assertIn("a dedicated private repository containing the report issue, subject to owner approval", docs)
+        for secret in (
+            "ORG_AUDIT_REPOSITORIES",
+            "ORG_AUDIT_TOKEN",
+            "ORG_AUDIT_ISSUE_REF",
+            "ORG_AUDIT_ISSUE_TOKEN",
+        ):
+            self.assertIn(secret, docs)
 
 
 if __name__ == "__main__":

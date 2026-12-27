@@ -1,0 +1,75 @@
+name: Upload artifact with bounded retries
+description: Retry a required artifact upload up to three times, then fail closed
+inputs:
+  artifact_name:
+    description: Stable name for the required artifact
+    required: true
+  path:
+    description: File or directory to upload
+    required: true
+  if_no_files_found:
+    description: Behavior when the upload path has no files
+    required: false
+    default: error
+  retention_days:
+    description: Artifact retention period in days
+    required: false
+    default: '30'
+runs:
+  using: composite
+  steps:
+    - name: Upload artifact (attempt 1 of 3)
+      id: upload_1
+      if: always()
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ inputs.artifact_name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if_no_files_found }}
+        retention-days: ${{ inputs.retention_days }}
+        overwrite: true
+
+    - name: Wait before artifact upload retry 2
+      if: always() && steps.upload_1.outcome == 'failure'
+      shell: bash
+      run: sleep 2
+
+    - name: Upload artifact (attempt 2 of 3)
+      id: upload_2
+      if: always() && steps.upload_1.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ inputs.artifact_name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if_no_files_found }}
+        retention-days: ${{ inputs.retention_days }}
+        overwrite: true
+
+    - name: Wait before artifact upload retry 3
+      if: always() && steps.upload_1.outcome == 'failure' && steps.upload_2.outcome == 'failure'
+      shell: bash
+      run: sleep 5
+
+    - name: Upload artifact (attempt 3 of 3)
+      id: upload_3
+      if: always() && steps.upload_1.outcome == 'failure' && steps.upload_2.outcome == 'failure'
+      continue-on-error: true
+      uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+      with:
+        name: ${{ inputs.artifact_name }}
+        path: ${{ inputs.path }}
+        if-no-files-found: ${{ inputs.if_no_files_found }}
+        retention-days: ${{ inputs.retention_days }}
+        overwrite: true
+
+    - name: Require a successful artifact upload
+      if: always()
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+        UPLOAD_1_OUTCOME: ${{ steps.upload_1.outcome }}
+        UPLOAD_2_OUTCOME: ${{ steps.upload_2.outcome }}
+        UPLOAD_3_OUTCOME: ${{ steps.upload_3.outcome }}
+      run: python3 "$ACTION_PATH/verify_upload_result.py"

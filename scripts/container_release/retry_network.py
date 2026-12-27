@@ -69,6 +69,7 @@ TRANSIENT_PATTERNS = tuple(
         r"no such host",
         r"server misbehaving",
         r"i/o timeout",
+        r"net/http: timeout awaiting response headers",
         r"tls handshake timeout",
         r"context deadline exceeded",
         r"(?:operation|connection) timed out",
