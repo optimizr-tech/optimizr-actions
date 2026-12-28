@@ -24,29 +24,24 @@ class DockerPruneContractTests(unittest.TestCase):
         )
         self.assertNotIn("optimizr-tech/optimizr-infra-ops", content)
         self.assertNotIn("PRODUCTION_DEPLOY_HYGIENE.md", content)
-        self.assertIn("Disk before cleanup", content)
-        self.assertIn("Disk after cleanup", content)
-        self.assertIn("/tmp/optimizr-docker-prune-safe.lock", content)
-        self.assertIn("flock -w 60 9", content)
-        self.assertIn("skipping Docker cleanup", content)
+        self.assertIn("runner workspace temporary files", content)
         self.assertIn("allow_global_prune", content)
         self.assertIn("Global Docker pruning is disabled", content)
         self.assertIn("Unsupported allow_global_prune", content)
         self.assertNotIn("docker volume prune", content)
         self.assertNotIn("docker network prune", content)
 
-    def test_prune_spares_resources_of_a_concurrent_deployment(self) -> None:
+    def test_prune_never_runs_host_wide_docker_prunes(self) -> None:
         content = ACTION.read_text(encoding="utf-8")
-        prunes = [
-            line.strip()
-            for line in content.splitlines()
-            if line.strip().startswith("docker_cmd ") and " prune " in line
-        ]
+        self.assertNotRegex(content, r"docker_cmd\s+(?:container|image|builder)\s+prune")
+        self.assertIn("Docker container, image, and builder pruning is disabled", content)
 
-        self.assertEqual(len(prunes), 4)
-        for command in prunes:
-            with self.subTest(command=command):
-                self.assertIn('--filter "until=', command)
+    def test_v1_prune_inputs_remain_accepted_with_safe_behavior(self) -> None:
+        content = ACTION.read_text(encoding="utf-8")
+        self.assertRegex(content, r"image_age_threshold:[\s\S]*?default: \"24h\"")
+        self.assertRegex(content, r"allow_global_prune:[\s\S]*?default: \"false\"")
+        self.assertIn("allow_global_prune is retained for @v1 compatibility", content)
+        self.assertIn("Deprecated compatibility input", content)
 
     def test_vps_deploys_delegate_pruning_to_the_canonical_action(self) -> None:
         for workflow in WORKFLOWS:
@@ -96,20 +91,6 @@ class DockerPruneContractTests(unittest.TestCase):
                 self.assertNotIn('run: sudo find "$GITHUB_WORKSPACE"', workspace_step)
                 self.assertNotIn("sudo find ", workspace_step)
                 self.assertNotIn("rm -rf", workspace_step)
-
-    def test_global_prune_skips_when_another_deploy_holds_host_cleanup_lock(self) -> None:
-        content = ACTION.read_text(encoding="utf-8")
-
-        self.assertIn('host_lock_path="${HOST_CLEANUP_LOCK_PATH:-}"', content)
-        self.assertIn("flock -x -n 8", content)
-        self.assertIn(
-            "::notice::Another deployment or host cleanup is active",
-            content,
-        )
-        self.assertLess(
-            content.index("flock -x -n 8"),
-            content.index('docker_cmd container prune -f --filter "until=1h"'),
-        )
 
     def test_vps_deploys_hold_shared_host_cleanup_lock(self) -> None:
         default_lock = "/var/lib/optimizr/runner-cleanup/cleanup.lock"
