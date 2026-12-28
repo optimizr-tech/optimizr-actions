@@ -121,7 +121,7 @@ on:
         type: boolean
         default: true
       image_age_threshold:
-        description: Docker age filter used by image prune
+        description: Deprecated compatibility input; deploy cleanup no longer prunes Docker images
         required: false
         type: string
         default: 24h
@@ -1337,6 +1337,5 @@ jobs:
         with:
           image_age_threshold: ${{ inputs.image_age_threshold }}
           docker_mode: ${{ inputs.docker_mode }}
-          # This reusable runs only on the trusted VPS lane. Keep the
-          # host-wide operation explicit because the daemon is shared.
+          # Kept for @v1 compatibility. The action preserves shared-daemon images.
           allow_global_prune: true

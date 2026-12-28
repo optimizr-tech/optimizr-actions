@@ -122,7 +122,7 @@ The recorder uses fixed Docker argv to collect only:
 - caller-declared migration result;
 - explicit optional-build result in monorepo deploys.
 
-A failed build, rollout, migration or health stage leaves the job failed and produces a failure manifest without replacing `last-successful.json`. A successful manifest is written after rollout, verification, evidence upload and workspace cleanup have completed, while the shared host cleanup lock is still held and before `docker-prune-safe` runs host-wide container or image pruning.
+A failed build, rollout, migration or health stage leaves the job failed and produces a failure manifest without replacing `last-successful.json`. A successful manifest is written after rollout, verification, evidence upload and workspace cleanup have completed, while the shared host cleanup lock is still held. The deploy cleanup action does not prune Docker containers, images, or builder cache, preserving rollback images on the shared daemon.
 
 The monorepo reusable no longer calls the compatibility `wait-for-healthcheck` action from `optimizr-infra-ops`; it retains the same health wait before post-deploy commands.
 
