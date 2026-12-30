@@ -20,6 +20,9 @@ _EMPTY_SUMMARY = (
 
 def render_previous_service_images(raw: str) -> str:
     """Validate and render bounded JSON mapping; invalid input fails closed."""
+    # The composite action pipes printf '%s\n'; exclude that one framing LF
+    # from the serialized-mapping byte limit.
+    raw = raw.removesuffix("\n")
     if len(raw.encode("utf-8")) > _MAX_PREVIOUS_SERVICE_IMAGES_BYTES:
         return _EMPTY_SUMMARY
     try:

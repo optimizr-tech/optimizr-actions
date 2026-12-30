@@ -96,24 +96,29 @@ class DeployManifestWriterTests(unittest.TestCase):
         self.assertEqual("failure", failed_payload["status"])
         self.assertEqual({"api": "ghcr.io/example/api@sha256:" + "c" * 64}, failed_payload["service_images"])
 
-    def test_next_manifest_result_carries_prior_successful_service_images(self) -> None:
+    def test_successful_write_manifest_returns_prior_last_successful_service_images(self) -> None:
         previous = {
             "api": "ghcr.io/example/api@sha256:" + "c" * 64,
             "minio": "local:sha256:" + "d" * 64,
         }
         write_manifest(self.config(service_images=previous))
+        current = {
+            "api": "ghcr.io/example/api@sha256:" + "e" * 64,
+            "minio": "local:sha256:" + "f" * 64,
+        }
 
         next_result = write_manifest(
             self.config(
-                service_images={
-                    "api": "ghcr.io/example/api@sha256:" + "e" * 64,
-                    "minio": "local:sha256:" + "f" * 64,
-                },
+                status="success",
+                service_images=current,
                 run_id="12346",
                 now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
             )
         )
 
+        latest_pointer = json.loads(next_result.last_successful_path.read_text(encoding="utf-8"))
+        self.assertEqual("success", latest_pointer["status"])
+        self.assertEqual(current, latest_pointer["service_images"])
         self.assertEqual(previous, next_result.previous_service_images)
 
     def test_missing_or_symlinked_previous_manifest_has_no_digest_mapping(self) -> None:
