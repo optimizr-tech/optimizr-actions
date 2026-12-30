@@ -182,12 +182,19 @@ class ValidationRunnerPortabilityTests(unittest.TestCase):
     def test_serve_integration_services_match_runtime_pins(self):
         text = (ROOT / ".github/workflows/_python-uv-test.yml").read_text(encoding="utf-8")
         for image in (
-            "postgres:16.14-alpine@sha256:e013e867e712fec275706a6c51c966f0bb0c93cfa8f51000f85a15f9865a28cb",
+            "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
             "redis:7.4.9-alpine@sha256:b1addbe72465a718643cff9e60a58e6df1841e29d6d7d60c9a85d8d72f08d1a7",
             "rabbitmq:4.2.9-management-alpine@sha256:a51ed990cb4392ce136380fb01fdb8aab1203565953f5ea9711bf839b1b709db",
         ):
             with self.subTest(image=image):
                 self.assertIn(image, text)
+        self.assertEqual(
+            text.count(
+                "postgres:18.6-alpine@sha256:"
+                "9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b"
+            ),
+            2,
+        )
 
 
 if __name__ == "__main__":

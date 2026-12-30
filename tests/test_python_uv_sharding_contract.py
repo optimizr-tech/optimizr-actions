@@ -65,7 +65,7 @@ class PythonUvShardingContractTests(unittest.TestCase):
         sharded_section = self.workflow.split("test-integration-sharded:", 1)[1]
         self.assertIn("services:", sharded_section)
         for image in (
-            "postgres:16.14-alpine@sha256:",
+            "postgres:18.6-alpine@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
             "redis:7.4.9-alpine@sha256:",
             "rabbitmq:4.2.9-management-alpine@sha256:",
         ):

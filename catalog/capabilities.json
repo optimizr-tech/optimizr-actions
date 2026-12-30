@@ -1710,7 +1710,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "7ff9620657625a8a5d45f2e2ee690e3ad511af2ff43d1e3bbfcb2cfa3d6009a4",
+      "source_sha256": "0ecefe28b41bc942cc14fccb56e97ea6c254449972aa12c0a506d6ce200212ff",
       "trust_boundary": "trusted-pr"
     },
     {
