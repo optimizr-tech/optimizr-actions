@@ -105,10 +105,15 @@ runs:
         printf '%s\n' "$record_output" >> "$GITHUB_OUTPUT"
         manifest_path="$(printf '%s\n' "$record_output" | sed -n 's/^manifest_path=//p')"
         last_successful_path="$(printf '%s\n' "$record_output" | sed -n 's/^last_successful_path=//p')"
+        previous_service_images_json="$(printf '%s\n' "$record_output" | sed -n 's/^previous_service_images_json=//p')"
         [ -n "$manifest_path" ] && [ -n "$last_successful_path" ] || {
           echo "::error::deploy manifest recorder did not return expected paths" >&2
           exit 2
         }
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          printf '%s\n' "$previous_service_images_json" \
+            | python3 "$action_root/scripts/deploy_manifest/summary.py" >> "$GITHUB_STEP_SUMMARY"
+        fi
         python3 "$action_root/scripts/deploy_manifest/remediation.py" \
           --manifest "$manifest_path" \
           --last-successful "$last_successful_path" \

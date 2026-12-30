@@ -9,11 +9,13 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import tempfile
 from typing import Any, Sequence
 
 _SCHEMA_VERSION = "1.0"
 _MAX_SCALAR_LENGTH = 512
+_MAX_PREVIOUS_SERVICE_IMAGES_BYTES = 32 * 1024
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
@@ -67,6 +69,7 @@ class ManifestResult:
 
     manifest_path: Path
     last_successful_path: Path
+    previous_service_images: dict[str, str]
 
 
 def _validate_scalar(name: str, value: str, *, allow_empty: bool = False) -> str:
@@ -107,6 +110,49 @@ def _validate_services(services: Sequence[str]) -> list[str]:
             raise ValueError("service names must use letters, digits, dot, underscore or hyphen")
         validated.append(service)
     return validated
+
+
+def _validate_service_images(service_images: Any) -> dict[str, str]:
+    if not isinstance(service_images, dict):
+        raise ValueError("service_images must be an object")
+    validated: dict[str, str] = {}
+    for service, digest in service_images.items():
+        if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
+            raise ValueError("service_images contains an invalid service")
+        if not isinstance(digest, str) or not (
+            _REPO_DIGEST_RE.fullmatch(digest) or _LOCAL_IMAGE_ID_RE.fullmatch(digest)
+        ):
+            raise ValueError(
+                "service_images requires pullable repository digests or local:sha256 image IDs"
+            )
+        validated[service] = digest
+    return validated
+
+
+def _read_previous_service_images(manifest_dir: Path) -> dict[str, str]:
+    """Read only a regular, bounded last-successful manifest for the summary."""
+    pointer = manifest_dir / "last-successful.json"
+    try:
+        if manifest_dir.is_symlink() or pointer.is_symlink():
+            return {}
+        metadata = pointer.lstat()
+    except OSError:
+        return {}
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_size > 1_048_576:
+        return {}
+    try:
+        payload = json.loads(pointer.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict) or payload.get("status") != "success":
+            return {}
+        service_images = _validate_service_images(payload.get("service_images", {}))
+        serialized_size = len(
+            json.dumps(service_images, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        if serialized_size > _MAX_PREVIOUS_SERVICE_IMAGES_BYTES:
+            return {}
+        return service_images
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
+        return {}
 
 
 def _validate_images(images: Sequence[dict[str, str]]) -> list[dict[str, str]]:
@@ -200,16 +246,7 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
 
     services = _validate_services(config.services)
     images = _validate_images(config.images)
-    service_images = config.service_images or {}
-    for service, digest in service_images.items():
-        if not isinstance(service, str) or not _SERVICE_RE.fullmatch(service):
-            raise ValueError("service_images contains an invalid service")
-        if not isinstance(digest, str) or not (
-            _REPO_DIGEST_RE.fullmatch(digest) or _LOCAL_IMAGE_ID_RE.fullmatch(digest)
-        ):
-            raise ValueError(
-                "service_images requires pullable repository digests or local:sha256 image IDs"
-            )
+    service_images = _validate_service_images(config.service_images or {})
     if (
         config.status == "success"
         and config.service_images is not None
@@ -224,6 +261,8 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
     now = now.astimezone(dt.timezone.utc).replace(microsecond=0)
     timestamp = now.isoformat().replace("+00:00", "Z")
     compact_timestamp = now.strftime("%Y%m%dT%H%M%SZ")
+    manifest_dir = deploy_path / ".deploy-manifests"
+    previous_service_images = _read_previous_service_images(manifest_dir)
 
     payload: dict[str, Any] = {
         "schema_version": _SCHEMA_VERSION,
@@ -247,7 +286,6 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
     }
     content = _manifest_bytes(payload)
 
-    manifest_dir = deploy_path / ".deploy-manifests"
     manifest_dir.mkdir(mode=0o750, exist_ok=True)
     if manifest_dir.is_symlink():
         raise ValueError("manifest directory must not be a symlink")
@@ -279,6 +317,7 @@ def write_manifest(config: ManifestConfig) -> ManifestResult:
     return ManifestResult(
         manifest_path=manifest_path,
         last_successful_path=last_successful_path,
+        previous_service_images=previous_service_images,
     )
 
 

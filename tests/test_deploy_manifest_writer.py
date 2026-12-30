@@ -91,9 +91,85 @@ class DeployManifestWriterTests(unittest.TestCase):
         second = write_manifest(failure)
 
         self.assertEqual(original, second.last_successful_path.read_text(encoding="utf-8"))
+        self.assertEqual(self.config().service_images, second.previous_service_images)
         failed_payload = json.loads(second.manifest_path.read_text(encoding="utf-8"))
         self.assertEqual("failure", failed_payload["status"])
         self.assertEqual({"api": "ghcr.io/example/api@sha256:" + "c" * 64}, failed_payload["service_images"])
+
+    def test_successful_write_manifest_returns_prior_last_successful_service_images(self) -> None:
+        previous = {
+            "api": "ghcr.io/example/api@sha256:" + "c" * 64,
+            "minio": "local:sha256:" + "d" * 64,
+        }
+        write_manifest(self.config(service_images=previous))
+        current = {
+            "api": "ghcr.io/example/api@sha256:" + "e" * 64,
+            "minio": "local:sha256:" + "f" * 64,
+        }
+
+        next_result = write_manifest(
+            self.config(
+                status="success",
+                service_images=current,
+                run_id="12346",
+                now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+            )
+        )
+
+        latest_pointer = json.loads(next_result.last_successful_path.read_text(encoding="utf-8"))
+        self.assertEqual("success", latest_pointer["status"])
+        self.assertEqual(current, latest_pointer["service_images"])
+        self.assertEqual(previous, next_result.previous_service_images)
+
+    def test_missing_or_symlinked_previous_manifest_has_no_digest_mapping(self) -> None:
+        first = write_manifest(self.config())
+        self.assertEqual({}, first.previous_service_images)
+
+        pointer = first.last_successful_path
+        pointer.unlink()
+        outside = self.deploy_path.parent / "outside.json"
+        outside.write_text(json.dumps({"status": "success", "service_images": self.config().service_images}))
+        pointer.symlink_to(outside)
+        result = write_manifest(
+            self.config(run_id="12346", now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC))
+        )
+        self.assertEqual({}, result.previous_service_images)
+
+    def test_oversized_previous_mapping_fails_closed_before_summary_output(self) -> None:
+        manifest_dir = self.deploy_path / ".deploy-manifests"
+        manifest_dir.mkdir()
+        oversized_ref = "ghcr.io/" + ("a" * 140_000) + "@sha256:" + ("b" * 64)
+        pointer = manifest_dir / "last-successful.json"
+        pointer.write_text(
+            json.dumps(
+                {"status": "success", "service_images": {"api": oversized_ref}}
+            ),
+            encoding="utf-8",
+        )
+
+        result = write_manifest(
+            self.config(
+                status="failure",
+                service_images={"api": "local:sha256:" + "e" * 64},
+                now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+            )
+        )
+
+        self.assertEqual({}, result.previous_service_images)
+
+    def test_symlinked_manifest_directory_fails_without_reading_external_pointer(self) -> None:
+        outside = self.deploy_path.parent / "outside-manifests"
+        outside.mkdir()
+        pointer = outside / "last-successful.json"
+        pointer.write_text(
+            json.dumps({"status": "success", "service_images": self.config().service_images}),
+            encoding="utf-8",
+        )
+        (self.deploy_path / ".deploy-manifests").symlink_to(outside, target_is_directory=True)
+
+        with self.assertRaisesRegex(ValueError, "manifest directory must not be a symlink"):
+            write_manifest(self.config())
+        self.assertIn("c" * 64, pointer.read_text(encoding="utf-8"))
 
     def test_success_requires_complete_service_image_mapping_before_writing(self) -> None:
         first = write_manifest(self.config())

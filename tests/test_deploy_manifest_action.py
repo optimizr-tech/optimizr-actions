@@ -71,6 +71,14 @@ class DeployManifestActionTests(unittest.TestCase):
         self.assertIn("compose_override_file:", content)
         self.assertIn("--compose-override-file", content)
 
+    def test_recorder_summarizes_prior_successful_service_images_without_new_inputs(self) -> None:
+        content = RECORDER_ACTION.read_text(encoding="utf-8")
+        self.assertIn("previous_service_images_json=", content)
+        self.assertIn('GITHUB_STEP_SUMMARY', content)
+        self.assertIn("scripts/deploy_manifest/summary.py", content)
+        self.assertIn('printf \'%s\\n\' "$previous_service_images_json"', content)
+        self.assertNotIn("previous_service_images:", content.split("inputs:", 1)[1].split("outputs:", 1)[0])
+
     def test_outputs_are_forwarded(self) -> None:
         for action, step in ((WRITER_ACTION, "write"), (RECORDER_ACTION, "record")):
             content = action.read_text(encoding="utf-8")
