@@ -105,10 +105,30 @@ runs:
         printf '%s\n' "$record_output" >> "$GITHUB_OUTPUT"
         manifest_path="$(printf '%s\n' "$record_output" | sed -n 's/^manifest_path=//p')"
         last_successful_path="$(printf '%s\n' "$record_output" | sed -n 's/^last_successful_path=//p')"
+        previous_service_images_json="$(printf '%s\n' "$record_output" | sed -n 's/^previous_service_images_json=//p')"
         [ -n "$manifest_path" ] && [ -n "$last_successful_path" ] || {
           echo "::error::deploy manifest recorder did not return expected paths" >&2
           exit 2
         }
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          PREVIOUS_SERVICE_IMAGES_JSON="$previous_service_images_json" python3 - <<'PY' >> "$GITHUB_STEP_SUMMARY"
+        import json
+        import os
+
+        try:
+            service_images = json.loads(os.environ.get("PREVIOUS_SERVICE_IMAGES_JSON") or "{}")
+        except (KeyError, json.JSONDecodeError):
+            service_images = {}
+        if not isinstance(service_images, dict) or not service_images:
+            print("### Previous service images\n\nNo previous successful service image mapping was recorded.\n")
+        else:
+            print("### Previous service images\n")
+            for service, image in sorted(service_images.items()):
+                kind = "registry digest" if "@sha256:" in image else "local image ID (not pullable from a registry)"
+                print(f"- `{service}`: `{image}` ({kind})")
+            print()
+        PY
+        fi
         python3 "$action_root/scripts/deploy_manifest/remediation.py" \
           --manifest "$manifest_path" \
           --last-successful "$last_successful_path" \

@@ -95,6 +95,40 @@ class DeployManifestWriterTests(unittest.TestCase):
         self.assertEqual("failure", failed_payload["status"])
         self.assertEqual({"api": "ghcr.io/example/api@sha256:" + "c" * 64}, failed_payload["service_images"])
 
+    def test_next_manifest_result_carries_prior_successful_service_images(self) -> None:
+        previous = {
+            "api": "ghcr.io/example/api@sha256:" + "c" * 64,
+            "minio": "local:sha256:" + "d" * 64,
+        }
+        write_manifest(self.config(service_images=previous))
+
+        next_result = write_manifest(
+            self.config(
+                service_images={
+                    "api": "ghcr.io/example/api@sha256:" + "e" * 64,
+                    "minio": "local:sha256:" + "f" * 64,
+                },
+                run_id="12346",
+                now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC),
+            )
+        )
+
+        self.assertEqual(previous, next_result.previous_service_images)
+
+    def test_missing_or_symlinked_previous_manifest_has_no_digest_mapping(self) -> None:
+        first = write_manifest(self.config())
+        self.assertEqual({}, first.previous_service_images)
+
+        pointer = first.last_successful_path
+        pointer.unlink()
+        outside = self.deploy_path.parent / "outside.json"
+        outside.write_text(json.dumps({"status": "success", "service_images": self.config().service_images}))
+        pointer.symlink_to(outside)
+        result = write_manifest(
+            self.config(run_id="12346", now=dt.datetime(2026, 7, 19, 12, 5, tzinfo=UTC))
+        )
+        self.assertEqual({}, result.previous_service_images)
+
     def test_success_requires_complete_service_image_mapping_before_writing(self) -> None:
         first = write_manifest(self.config())
         original = first.last_successful_path.read_bytes()

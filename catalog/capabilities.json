@@ -458,7 +458,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "79d845e0795953f5b82f28d5218e558873ca04b3a5a07bfe390b036bab4c2f4a",
+      "source_sha256": "bcd7b73311c56feba7b3e3c667b42aa2a0c8313f79b2500f0481e83ca8e75fd4",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2508,7 +2508,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "7e6220ed5a6a557712ffc3b7664ec542cc5e95190940dcc04dfa09464f43fd02",
+      "source_sha256": "f5b5878cc44014c647c536d11ca727ba939c5393842a7b717449c0e35a078f2b",
       "trust_boundary": "trusted-push"
     },
     {
@@ -2577,7 +2577,7 @@
       "runner": [
         "self-hosted-persistent"
       ],
-      "source_sha256": "e03a6959a8c09c267e705dfe4e0d6cd8964366e59e2a1250515bd3d55ef6dee2",
+      "source_sha256": "1b88d5df7a891c8819df414210d7ba10ff314b35256f49a863db6b36ef395918",
       "trust_boundary": "trusted-push"
     },
     {

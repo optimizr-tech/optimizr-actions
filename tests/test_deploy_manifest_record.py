@@ -488,7 +488,10 @@ class DeployManifestRecordTests(unittest.TestCase):
             manifest_dir = deploy_path / ".deploy-manifests"
             manifest_dir.mkdir()
             last_good = manifest_dir / "last-successful.json"
-            original = b'{"status":"success","service_images":{"api":"last-good"}}\n'
+            previous_digest = "ghcr.io/example/api@sha256:" + "b" * 64
+            original = json.dumps(
+                {"status": "success", "service_images": {"api": previous_digest}}
+            ).encode() + b"\n"
             last_good.write_bytes(original)
             partial = {"api": "ghcr.io/example/api@sha256:" + "e" * 64}
 
@@ -519,6 +522,14 @@ class DeployManifestRecordTests(unittest.TestCase):
             failed_manifest = json.loads(Path(manifest_line.removeprefix("manifest_path=")).read_text())
             self.assertEqual("failure", failed_manifest["status"])
             self.assertEqual(partial, failed_manifest["service_images"])
+            previous_line = next(
+                line for line in stdout.getvalue().splitlines()
+                if line.startswith("previous_service_images_json=")
+            )
+            self.assertEqual(
+                {"api": previous_digest},
+                json.loads(previous_line.removeprefix("previous_service_images_json=")),
+            )
 
 
 if __name__ == "__main__":

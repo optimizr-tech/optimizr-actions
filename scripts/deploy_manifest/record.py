@@ -353,6 +353,10 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(f"manifest_path={result.manifest_path}")
         print(f"last_successful_path={result.last_successful_path}")
+        print(
+            "previous_service_images_json="
+            + json.dumps(result.previous_service_images, sort_keys=True, separators=(",", ":"))
+        )
         return 0
     except (CollectionError, OSError, ValueError) as exc:
         print(f"deploy manifest recording error: {exc}", file=sys.stderr)

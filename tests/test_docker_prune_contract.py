@@ -63,6 +63,19 @@ class DockerPruneContractTests(unittest.TestCase):
                 self.assertNotIn("docker image prune", content)
                 self.assertNotIn("docker builder prune", content)
 
+    def test_run_prune_describes_workspace_only_cleanup_in_both_reusables(self) -> None:
+        for workflow in WORKFLOWS:
+            content = workflow.read_text(encoding="utf-8")
+            with self.subTest(workflow=workflow.name):
+                self.assertIn(
+                    "description: Clean stale runner workspace temporary files; shared Docker pruning is disabled",
+                    content,
+                )
+                self.assertIn(
+                    "description: Deprecated compatibility input; deploy cleanup no longer prunes Docker images",
+                    content,
+                )
+
     def test_workspace_cleanup_runs_with_or_without_docker_prune(self) -> None:
         for workflow in WORKFLOWS:
             content = workflow.read_text(encoding="utf-8")

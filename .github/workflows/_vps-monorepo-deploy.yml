@@ -155,7 +155,7 @@ on:
         type: string
         default: "[]"
       run_prune:
-        description: Run Docker and runner cleanup after deployment
+        description: Clean stale runner workspace temporary files; shared Docker pruning is disabled
         required: false
         type: boolean
         default: true
