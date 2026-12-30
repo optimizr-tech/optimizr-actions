@@ -1,6 +1,6 @@
 # Organization Actions adoption audit
 
-The public-repository audit reads an explicit repository allowlist stored in `ORG_AUDIT_REPOSITORIES`. Access is limited by the installation/PAT behind `ORG_AUDIT_TOKEN`; repositories are queried through metadata and contents APIs and are never cloned.
+The manually triggered public-report job audits an explicit repository allowlist stored in `ORG_AUDIT_REPOSITORIES`. Access is limited by the installation/PAT behind `ORG_AUDIT_TOKEN`; repositories are queried through metadata and contents APIs and are never cloned.
 
 The workflow runs `scripts/org_audit/combined.py`, which preserves every existing workflow rule and adds source-backed security-automation adoption signals.
 
@@ -61,11 +61,9 @@ The Dependabot file itself is optional to GitHub security updates, but Optimizr-
 
 The artifact created in the public repository replaces private repository names with deterministic aliases and stores no source snippets, secret names, environment values, hosts or deployment paths. The private issue job runs only after the public job succeeds, including successful upload of the redacted artifact; it then reruns the audit and updates a marker-delimited report in a private repository using `ORG_AUDIT_ISSUE_REF` and a separately scoped issue token. The private report includes the current GitHub Actions run link so the issue is traceable to the run and its sanitized artifact. Both jobs validate their configuration before making API calls; a missing value fails the workflow and is never reported as a successful or skipped audit.
 
-The automatic `schedule` trigger is temporarily removed because issue #167 records that the audit configuration was empty at runtime. `workflow_dispatch` remains available, and both jobs run only when the selected ref is `refs/heads/main` on `[self-hosted, Linux, local-docker]`. Dispatching another ref skips both jobs before their secrets are exposed to job steps. No GitHub-hosted runner is used.
+The workflow currently runs only through `workflow_dispatch`. Both jobs use GitHub-hosted `ubuntu-latest` and run only when the selected ref is `refs/heads/main`; dispatching another ref skips both jobs before their secrets are exposed to job steps. The owner approved hosted-runner cost because the persistent local runner shares a Docker host with other runner jobs. No runner-group authorization is needed for this workflow, and this change does not alter any runner-group allowlist.
 
-The schedule remains paused until an owner confirms all four GitHub Actions secrets are present and available to this workflow, and InfraOps confirms that `org-adoption-audit.yml@refs/heads/main` is authorized in runner group 8. The owner can then restore the cron trigger in a reviewed change. The manual workflow remains fail-closed and requires complete configuration to finish both report jobs.
-
-The human merge decision is due by **28 December 2026, 07:17 BRT**. Merge this pause only if the secrets or runner authorization are still missing then. Opening a draft does not change `main`; the current schedule remains active until merge, so the scheduled run may occur if the merge happens after its 07:17 BRT time.
+The automatic schedule remains paused. An automatic schedule requires separate owner approval because it adds recurring hosted-runner usage. The manual workflow remains fail-closed and requires all four values below before either report can complete.
 
 ### Secrets and permissions
 
@@ -79,8 +77,8 @@ Owner setup:
 1. In the workflow repository, open **Settings → Secrets and variables → Actions** and create the four repository secrets above. Organization secrets must be restricted to this workflow repository.
 2. Store the comma/newline allowlist and the private issue reference using the formats above. Keep both values secret.
 3. Create separate fine-grained tokens with the minimum permissions above; do not reuse deploy registry credentials.
-4. Ask InfraOps to authorize `org-adoption-audit.yml@refs/heads/main` in runner group 8. Do not change runner group membership in this repository change.
-5. Keep the schedule paused until the owner confirms all four secrets are available to the workflow and InfraOps confirms the runner authorization.
+4. No runner-group authorization is needed; both jobs use GitHub-hosted runners. Do not change runner-group membership for this workflow.
+5. Keep the schedule paused unless the owner separately approves recurring hosted-runner usage and a reviewed change restores it.
 
 Values present only in the runner host environment are not consumed by the current workflow because each job explicitly maps these names from `secrets.*`.
 

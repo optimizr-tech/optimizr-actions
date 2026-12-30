@@ -10,7 +10,7 @@ jobs:
   public-report:
     name: Public redacted adoption report
     if: github.ref == 'refs/heads/main'
-    runs-on: [self-hosted, Linux, local-docker]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       ORG_AUDIT_REPOSITORIES: ${{ secrets.ORG_AUDIT_REPOSITORIES }}
@@ -85,7 +85,7 @@ jobs:
     name: Update private central audit issue
     needs: [public-report]
     if: github.ref == 'refs/heads/main' && needs.public-report.result == 'success'
-    runs-on: [self-hosted, Linux, local-docker]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
       ORG_AUDIT_REPOSITORIES: ${{ secrets.ORG_AUDIT_REPOSITORIES }}
@@ -120,7 +120,10 @@ jobs:
           }
       - name: Update private issue
         run: |
-          private_dir="$RUNNER_TEMP/optimizr-private-audit"
+          set -euo pipefail
+          umask 077
+          private_dir="$(mktemp -d "$RUNNER_TEMP/optimizr-private-audit.XXXXXX")"
+          trap 'rm -rf -- "$private_dir"' EXIT
           python3 scripts/org_audit/combined.py \
             --repositories-env ORG_AUDIT_REPOSITORIES \
             --token-env ORG_AUDIT_TOKEN \
@@ -128,4 +131,3 @@ jobs:
             --issue-ref-env ORG_AUDIT_ISSUE_REF \
             --issue-token-env ORG_AUDIT_ISSUE_TOKEN \
             --run-url-env ORG_AUDIT_RUN_URL
-          rm -rf "$private_dir"
