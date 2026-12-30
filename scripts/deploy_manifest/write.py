@@ -15,6 +15,7 @@ from typing import Any, Sequence
 
 _SCHEMA_VERSION = "1.0"
 _MAX_SCALAR_LENGTH = 512
+_MAX_PREVIOUS_SERVICE_IMAGES_BYTES = 32 * 1024
 _SERVICE_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _DIGEST_RE = re.compile(r"^sha256:[0-9a-f]{64}$")
 _REPO_DIGEST_RE = re.compile(r"^[A-Za-z0-9./:_-]+@sha256:[0-9a-f]{64}$")
@@ -143,7 +144,13 @@ def _read_previous_service_images(manifest_dir: Path) -> dict[str, str]:
         payload = json.loads(pointer.read_text(encoding="utf-8"))
         if not isinstance(payload, dict) or payload.get("status") != "success":
             return {}
-        return _validate_service_images(payload.get("service_images", {}))
+        service_images = _validate_service_images(payload.get("service_images", {}))
+        serialized_size = len(
+            json.dumps(service_images, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        )
+        if serialized_size > _MAX_PREVIOUS_SERVICE_IMAGES_BYTES:
+            return {}
+        return service_images
     except (OSError, UnicodeError, json.JSONDecodeError, ValueError):
         return {}
 

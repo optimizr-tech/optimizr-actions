@@ -75,10 +75,8 @@ class DeployManifestActionTests(unittest.TestCase):
         content = RECORDER_ACTION.read_text(encoding="utf-8")
         self.assertIn("previous_service_images_json=", content)
         self.assertIn('GITHUB_STEP_SUMMARY', content)
-        self.assertIn('PREVIOUS_SERVICE_IMAGES_JSON="$previous_service_images_json"', content)
-        self.assertIn('os.environ.get("PREVIOUS_SERVICE_IMAGES_JSON") or "{}"', content)
-        self.assertIn("No previous successful service image mapping was recorded.", content)
-        self.assertIn("local image ID (not pullable from a registry)", content)
+        self.assertIn("scripts/deploy_manifest/summary.py", content)
+        self.assertIn('printf \'%s\\n\' "$previous_service_images_json"', content)
         self.assertNotIn("previous_service_images:", content.split("inputs:", 1)[1].split("outputs:", 1)[0])
 
     def test_outputs_are_forwarded(self) -> None:

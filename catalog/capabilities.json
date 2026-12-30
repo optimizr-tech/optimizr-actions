@@ -458,7 +458,7 @@
         "self-hosted-persistent",
         "self-hosted-ephemeral"
       ],
-      "source_sha256": "bcd7b73311c56feba7b3e3c667b42aa2a0c8313f79b2500f0481e83ca8e75fd4",
+      "source_sha256": "1344bb7379c7757d66bd95c6e9babeb321b146ae1a86d683222f2385bf216ea1",
       "trust_boundary": "trusted-push"
     },
     {

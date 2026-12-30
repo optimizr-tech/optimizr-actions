@@ -126,7 +126,7 @@ A failed build, rollout, migration or health stage leaves the job failed and pro
 
 The monorepo reusable no longer calls the compatibility `wait-for-healthcheck` action from `optimizr-infra-ops`; it retains the same health wait before post-deploy commands.
 
-When `deploy_manifest_enabled` is enabled, the recorder reads the prior regular `last-successful.json` pointer before replacing it and adds its service-to-image mapping to the GitHub Actions deploy summary. This data is available only when an earlier successful deployment recorded a manifest; otherwise the summary states that no prior mapping is available. Registry digests are pullable references; `local:sha256` values identify local build content and cannot be pulled from a registry.
+When `deploy_manifest_enabled` is enabled, the recorder reads the prior regular `last-successful.json` pointer before replacing it and adds its service-to-image mapping to the GitHub Actions deploy summary. This data is available only when an earlier successful deployment recorded a manifest; otherwise the summary states that no prior mapping is available. The serialized mapping is limited to 32 KiB; an oversized or unsafe prior pointer fails closed to the empty summary. Registry digests are pullable references; `local:sha256` values identify local build content and cannot be pulled from a registry.
 
 The reusable `run_prune` input only gates stale runner workspace temporary-file cleanup. `image_age_threshold` remains a deprecated compatibility input; neither setting prunes Docker containers, images or builder cache.
 
