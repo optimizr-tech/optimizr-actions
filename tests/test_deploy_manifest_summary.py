@@ -4,6 +4,11 @@ from __future__ import annotations
 
 import io
 import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -13,6 +18,39 @@ from scripts.deploy_manifest.write import (
     _MAX_PREVIOUS_SERVICE_IMAGES_BYTES,
     _validate_service_images,
 )
+
+
+SCRIPTS_DIR = Path(__file__).resolve().parents[1] / "scripts" / "deploy_manifest"
+
+
+class DeployManifestScriptEntrypointTests(unittest.TestCase):
+    """The composite action runs these files by path from the caller's checkout."""
+
+    def _run(self, name: str, *args: str) -> subprocess.CompletedProcess[str]:
+        environment = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+        with tempfile.TemporaryDirectory() as caller_checkout:
+            return subprocess.run(
+                [sys.executable, str(SCRIPTS_DIR / name), *args],
+                input="{}",
+                capture_output=True,
+                text=True,
+                cwd=caller_checkout,
+                env=environment,
+                timeout=60,
+                check=False,
+            )
+
+    def test_summary_runs_by_path_outside_the_repository(self) -> None:
+        result = self._run("summary.py")
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("### Previous service images", result.stdout)
+
+    def test_other_action_scripts_import_outside_the_repository(self) -> None:
+        for name in ("record.py", "remediation.py"):
+            with self.subTest(script=name):
+                result = self._run(name, "--help")
+                self.assertEqual(result.returncode, 0, result.stderr)
 
 
 def _mapping_with_serialized_size(size: int) -> tuple[dict[str, str], str]:
