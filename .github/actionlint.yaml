@@ -55,6 +55,9 @@ paths:
   .github/workflows/_trivy-scan.yml:
     ignore:
       - 'property "workflow_(repository|ref|sha|file_path)" is not defined in object type .+'
+  .github/workflows/_lighthouse.yml:
+    ignore:
+      - 'property "workflow_(repository|sha)" is not defined in object type .+'
   .github/workflows/_semantic-release.yml:
     ignore:
       - 'property "workflow_(repository|sha)" is not defined in object type .+'

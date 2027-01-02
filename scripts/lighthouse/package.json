@@ -1,0 +1,9 @@
+{
+  "name": "optimizr-lighthouse-measurements",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Pinned Lighthouse CI runner for private read-only measurements",
+  "devDependencies": {
+    "@lhci/cli": "0.16.1"
+  }
+}
